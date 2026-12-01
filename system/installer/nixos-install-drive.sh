@@ -476,7 +476,7 @@ install_home() {
   # Storage workaround note: activating from the freshly copied store path means
   # no nix evaluation is involved on the target — the fragile part is gone.
   nixos-enter --root /mnt -- su "$USER_NAME" -lc "$act/activate" 2> /tmp/home-activate.log \
-    || { log_warn "Activation had issues ($(tail -n5 /tmp/home-activate.log)) — run 'home-manager switch' after first login."; }
+    || { log_warn "Activation had issues ($(tail -n5 /tmp/home-activate.log)) — run 'home-manager switch --flake ~/.dotfiles -b backup' after first login."; }
   log_success "Home-manager generation installed."
 }
 

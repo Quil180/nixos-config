@@ -10,6 +10,7 @@
       username,
       system,
       config,
+      options,
       ...
     }:
     {
@@ -62,19 +63,23 @@
       time.timeZone = "America/Chicago";
 
       # default packages regardless of user/host
-      environment.systemPackages = with pkgs; [
-        appimage-run
-        fastfetch
-        git
-        gh
-        neovim
-        sops
-        ranger
-        wget
-        usbutils
-        zsh
-        inputs.agenix.packages.${system}.default
-      ];
+      environment.systemPackages =
+        with pkgs;
+        [
+          appimage-run
+          fastfetch
+          git
+          gh
+          neovim
+          sops
+          ranger
+          wget
+          usbutils
+          zsh
+          inputs.agenix.packages.${system}.default
+        ]
+        # Standalone-home hosts need the CLI on PATH before first HM activation.
+        ++ lib.optional (!(options ? home-manager)) inputs.home-manager.packages.${system}.default;
 
       # Allowing unfree packages
       environment.sessionVariables = {
