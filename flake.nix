@@ -250,13 +250,21 @@
             diskoConfigurations = lib.mapAttrs (
               name: _host:
               {
-                device ? "/dev/nvme0n1",
+                device ? null,
                 lib,
                 ...
               }:
-              (builtins.getAttr name nixosConfigurations).config.disko.devices
-              // {
-                disk.sdb.device = lib.mkForce device;
+              let
+                sys = builtins.getAttr name nixosConfigurations;
+                defs = sys.options.disko.devices.definitions;
+                diskNames = builtins.attrNames (sys.config.disko.devices.disk or { });
+                override = lib.optionalAttrs (device != null && builtins.length diskNames == 1) {
+                  # Priority 10 overrides both plain definitions (100) and lib.mkForce (50).
+                  disk.${builtins.head diskNames}.device = lib.mkOverride 10 device;
+                };
+              in
+              {
+                disko.devices = lib.mkMerge (defs ++ [ override ]);
               }
             ) config.configurations.nixos;
 
