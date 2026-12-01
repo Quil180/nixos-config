@@ -104,6 +104,9 @@
 
       # default user settings regardless of host/user
       users = {
+        # Manage /etc/shadow strictly from agenix hashedPasswordFile on every
+        # activation/boot (prevents stale `!` entries on non-impermanent hosts).
+        mutableUsers = false;
         defaultUserShell = pkgs.zsh;
         users = {
           root.hashedPasswordFile = config.age.secrets.root_password.path;

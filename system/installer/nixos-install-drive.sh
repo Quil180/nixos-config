@@ -21,11 +21,12 @@
 #      you will type the LUKS passphrase here
 #   6. redirect /tmp and /nix/store onto the target disk          — skipped with --offline
 #      (live ISO RAM workaround; the ISO store is not writable)
-#   7. nixos-install --no-root-passwd --no-channel-copy --flake /etc/dotfiles#<host>
-#      (offline: --system <prebuilt closure> from the offline ISO)
-#   8. place the SSH key at /mnt/home/quil/.ssh/ so agenix decrypts on first boot
+#   7. place the SSH key at /mnt/home/quil/.ssh/ before nixos-install so agenix
+#      decrypts passwords during install as well as first boot
 #      (the workstation secrets are sealed to this key — no rekey step);
 #      on hosts with home persistence, also under /mnt/persist/home/quil/
+#   8. nixos-install --no-root-passwd --no-channel-copy --flake /etc/dotfiles#<host>
+#      (offline: --system <prebuilt closure> from the offline ISO)
 #   9. clone the dotfiles repo with the key → /mnt/home/quil/.dotfiles
 #      (/mnt/persist/home/quil/.dotfiles with home persistence);
 #      falls back to copying the bundled flake
@@ -351,7 +352,7 @@ install_system() {
   log_success "NixOS system installed."
 }
 
-# --- Steps 8-9: key + dotfiles --------------------------------------------------
+# --- Steps 7 & 9: key + dotfiles ------------------------------------------------
 # The root of the user's enabled home persistence on the target (e.g.
 # /persist), or "" when the host's home isn't persisted.
 PERSIST_ROOT_NIX="cfg: let
@@ -359,18 +360,28 @@ PERSIST_ROOT_NIX="cfg: let
   roots = builtins.filter (r: ps.\${r}.enable) (builtins.attrNames ps);
 in if roots == [ ] then \"\" else builtins.head roots"
 
+PERSIST_ROOT=""
+PERSIST_ROOT_RESOLVED=0
+
 resolve_persist_root() {
+  if [[ $PERSIST_ROOT_RESOLVED -eq 1 ]]; then
+    echo "$PERSIST_ROOT"
+    return 0
+  fi
   if [[ $OFFLINE -eq 1 ]]; then
-    offline_path persisthome "$HOST" || true
+    PERSIST_ROOT=$(offline_path persisthome "$HOST" || true)
   else
-    nix eval --raw "$FLAKE_DIR#nixosConfigurations.$HOST.config" --apply "$PERSIST_ROOT_NIX" \
+    PERSIST_ROOT=$(nix eval --raw "$FLAKE_DIR#nixosConfigurations.$HOST.config" --apply "$PERSIST_ROOT_NIX") \
       || die "Could not evaluate $HOST's home persistence."
   fi
+  PERSIST_ROOT_RESOLVED=1
+  echo "$PERSIST_ROOT"
 }
 
 # Put the user key (and its public half) in <home>/.ssh.
 place_key() {
   local home="$1" pub_file
+  install -d -m 0700 -o 1000 -g 100 "$home"
   mkdir -p "$home/.ssh"
   cp "$KEY" "$home/.ssh/id_ed25519"
   if [[ -f "$KEY.pub" ]]; then
@@ -388,13 +399,13 @@ place_key() {
   log_success "Key placed at $home/.ssh/id_ed25519"
 }
 
-install_key_and_repo() {
+install_key() {
   local target_home="/mnt/home/$USER_NAME"
-  local persist_root persist_home=""
+  local persist_root
   persist_root=$(resolve_persist_root)
 
-  # The one thing the installer owes you from the beginning of this whole plan:
-  # put the user key on the new machine so agenix decrypts on first boot.
+  # Place the user key before nixos-install so agenix decrypts passwords
+  # during install and on first boot (preventing locked `!` shadow entries).
   place_key "$target_home"
 
   # With home persistence, ~/.ssh and ~/.dotfiles are bind mounts from the
@@ -402,10 +413,18 @@ install_key_and_repo() {
   # boot (agenix then reads the key from there too): what goes in ~ only
   # survives if it is in the persistent copy.
   if [[ -n "$persist_root" ]]; then
-    persist_home="/mnt$persist_root/home/$USER_NAME"
+    local persist_home="/mnt$persist_root/home/$USER_NAME"
     install -d -m 0755 -o root -g root "/mnt$persist_root/home"
-    install -d -m 0700 -o 1000 -g 100 "$persist_home"
     place_key "$persist_home"
+  fi
+}
+
+install_repo() {
+  local target_home="/mnt/home/$USER_NAME"
+  local persist_root persist_home=""
+  persist_root=$(resolve_persist_root)
+  if [[ -n "$persist_root" ]]; then
+    persist_home="/mnt$persist_root/home/$USER_NAME"
   fi
   local repo_dir="${persist_home:-$target_home}/.dotfiles"
 
@@ -500,7 +519,8 @@ flake_check
 device_safety
 run_disko
 storage_workaround
+install_key
 install_system
-install_key_and_repo
+install_repo
 install_home || log_warn "home-manager step failed — see notes above."
 finish
