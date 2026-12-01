@@ -469,14 +469,45 @@ install_home() {
   fi
 
   log_info "Copying the home-manager closure into the target store..."
-  nix copy --to /mnt "$act" 2> /tmp/nix-copy.log \
+  nix copy --no-check-sigs --to /mnt "$act" 2> /tmp/nix-copy.log \
     || { log_warn "nix copy failed ($(tail -n3 /tmp/nix-copy.log))"; return 1; }
 
   log_info "Activating the home-manager generation as $USER_NAME (inside the new system)..."
   # Storage workaround note: activating from the freshly copied store path means
   # no nix evaluation is involved on the target — the fragile part is gone.
-  nixos-enter --root /mnt -- su "$USER_NAME" -lc "$act/activate" 2> /tmp/home-activate.log \
-    || { log_warn "Activation had issues ($(tail -n5 /tmp/home-activate.log)) — run 'home-manager switch --flake ~/.dotfiles -b backup' after first login."; }
+  # home-manager's activate script runs nix-build/nix-env as $USER_NAME, which
+  # needs nix-daemon running inside the chroot and existing profile directories.
+  mkdir -p /mnt/tmp
+  cat <<'EOF' > /mnt/tmp/.hm-activate.sh
+set -euo pipefail
+export PATH=/run/current-system/sw/bin
+user="$1"
+act="$2"
+install -d -m 0755 -o 1000 -g 100 \
+  "/home/$user/.local/state/nix/profiles" \
+  "/home/$user/.local/state/home-manager/gcroots" \
+  "/nix/var/nix/profiles/per-user/$user" \
+  "/nix/var/nix/gcroots/per-user/$user"
+mkdir -p /nix/var/nix/daemon-socket
+/run/current-system/sw/bin/nix-daemon &
+daemon_pid=$!
+cleanup() {
+  kill "$daemon_pid" 2>/dev/null || true
+  wait "$daemon_pid" 2>/dev/null || true
+  rm -f /nix/var/nix/daemon-socket/socket
+}
+trap cleanup EXIT
+for _ in $(seq 1 30); do
+  [[ -S /nix/var/nix/daemon-socket/socket ]] && break
+  sleep 0.2
+done
+[[ -S /nix/var/nix/daemon-socket/socket ]] || { echo "nix-daemon socket did not appear" >&2; exit 1; }
+/run/current-system/sw/bin/su -s /bin/sh "$user" -c \
+  "export PATH=/run/current-system/sw/bin HOME=/home/$user USER=$user NIX_REMOTE=daemon HOME_MANAGER_BACKUP_EXT=backup; exec \"$act/activate\""
+EOF
+  nixos-enter --root /mnt -- /nix/var/nix/profiles/system/sw/bin/bash /tmp/.hm-activate.sh "$USER_NAME" "$act" > /tmp/home-activate.log 2>&1 \
+    || { rm -f /mnt/tmp/.hm-activate.sh; log_warn "Activation had issues ($(tail -n10 /tmp/home-activate.log)) — run 'home-manager switch --flake ~/.dotfiles -b backup' after first login."; return 1; }
+  rm -f /mnt/tmp/.hm-activate.sh
   log_success "Home-manager generation installed."
 }
 
