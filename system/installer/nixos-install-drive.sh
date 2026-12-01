@@ -89,6 +89,10 @@ EOF
 
 # --- Options -----------------------------------------------------------------
 
+# Preserve original args before the option loop shifts $@ away, so sudo re-exec
+# keeps --host / --device / --key / etc.
+ORIG_ARGS=("$@")
+
 HOST=""
 DEVICE=""
 KEY=""
@@ -482,7 +486,7 @@ finish() {
 }
 
 # --- Main -----------------------------------------------------------------------
-[[ $EUID -ne 0 ]] && exec sudo -E "$0" "$@"
+[[ $EUID -ne 0 ]] && exec sudo -E "$0" "${ORIG_ARGS[@]}"
 
 if [[ $OFFLINE -eq 1 && ! -f "$OFFLINE_TARGETS" ]]; then
   die "--offline requires the offline ISO (installer-offline): $OFFLINE_TARGETS is missing."
