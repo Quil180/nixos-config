@@ -52,9 +52,10 @@
         # vncviewer
 
         # --- AI Services ---
-        hermes
+        # hermes
         # ollama
         # llamacpp
+        strata
         # openwebui
         # openmuse
       ];

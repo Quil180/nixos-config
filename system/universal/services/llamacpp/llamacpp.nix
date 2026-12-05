@@ -3,9 +3,44 @@ _: {
     {
       pkgs,
       lib,
+      hostname,
+      inputs,
       username,
       ...
     }:
+    let
+      rocmProfiles = {
+        snowflake = {
+          targets = "gfx1030";
+          env = {
+            # RX 6800S identifies as gfx1032; force ROCm override to supported gfx1030
+            HSA_OVERRIDE_GFX_VERSION = "10.3.0";
+            HIP_VISIBLE_DEVICES = "0";
+          };
+        };
+        moraine = {
+          # RX 9070 XT (RDNA4)
+          targets = "gfx1201";
+          env = { };
+        };
+      };
+      hostProfile = rocmProfiles.${hostname} or rocmProfiles.snowflake;
+
+      llamaCppRocm =
+        ((pkgs.callPackage "${inputs.llama-cpp}/.devops/nix/scope.nix" { }).llama-cpp.override {
+          useRocm = true;
+          rocmGpuTargets = hostProfile.targets;
+        }).overrideAttrs
+          (old: {
+            # Upstream's .devops/nix/package.nix sets GGML_NATIVE=OFF without CPU variants,
+            # leaving CPU inference on baseline SSE2. Enable dynamic AVX2/FMA/Zen variants like nixpkgs.
+            cmakeFlags = (old.cmakeFlags or [ ]) ++ [
+              (lib.cmakeBool "GGML_CPU_ALL_VARIANTS" true)
+              (lib.cmakeBool "GGML_BACKEND_DL" true)
+              (lib.cmakeFeature "GGML_BACKEND_DIR" "${placeholder "out"}/bin")
+            ];
+          });
+    in
     {
       # Stops llama-cpp while cardwire has the dGPU blocked (laptops only).
       imports = [ ./_gpu-coupling.nix ];
@@ -19,65 +54,37 @@ _: {
 
       services.llama-cpp = {
         enable = true;
-        # ROCm build targeted specifically for the G14's RX 6800S GPU
-        package = pkgs.llama-cpp-rocm;
+        # Upstream llama.cpp (nixpkgs lags behind recent models like Qwen4),
+        # ROCm build targeted specifically for the G14's RX 6800S GPU.
+        package = llamaCppRocm;
         settings = {
-          # hf-repo = "unsloth/Qwen3.6-35B-A3B-MTP-GGUF:UD-Q4_K_M";
-          hf-repo = "huihui-ai/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-MTP-GGUF:Q4_K";
+          hf-repo = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M";
+          # hf-repo = "huihui-ai/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-MTP-GGUF:Q4_K";
 
-          # Qwen sampling recommendations
-          temp = 0.6;
+          # memory management
+          load-mode = "mmap";
+          lazy-mode = "on";
+          # Temperature and other settings
+          temp = 1.0;
           top-p = 0.95;
-          top-k = 20; # 20 recommended but gpu doesnt support
-          min-p = 0.05;
+          top-k = 20;
+          min-p = 0.0;
           presence-penalty = 0.0;
           repeat-penalty = 1.0;
-
-          # Speculative Decoding (MTP)
+          # Multi Token Prediction
           spec-type = "draft-mtp";
-          spec-draft-n-max = 4;
-          spec-draft-p-min = 0.6;
-
-          # Server settings
-          timeout = 300;
-
-          # Cap generation per request (Qwen3.6 card recommends 32,768 output tokens)
-          n-predict = 32768;
-
-          # --- 1. Context Window & KV Cache Optimizations ---
-          ctx-size = 131072; # 8192 or 32768 or 192640
-          cache-type-k = "q4_0"; # Halves KV vs q8_0: 720 MiB vs 1360 MiB at 131072 cells
-          cache-type-v = "q4_0"; # The freed ~640 MiB gets re-spent by fit on resident experts
-
-          # --- 2. GPU Offloading & Speed ---
-          fit = "on";
-          fit-target = 256;
-          parallel = 1;
-          batch-size = 2048; # Speeds up prompt processing (prefill)
-          ubatch-size = 2048; # Increases parallel processing efficiency
-          threads = 6; # Matches your G14's physical cores (prevents HT overhead)
-
-          # --- 3. Advanced Memory & Attention Optimizations ---
-          flash-attn = "on"; # Huge VRAM savings and speedup for attention
-          load-mode = "mlock";
-          reasoning-preserve = true;
-          metrics = true;
-          no-mmproj = true;
-
-          cache-prompt = true;
-          cont-batching = true;
-          warmup = true;
-          reasoning = "auto";
-          reasoning-budget = 8192;
-          jinja = true;
+          spec-draft-n-max = 2;
+          # Reasoning maxes
+          reasoning-format = "auto";
+          reasoning-budget = 262144;
+          predict = 393216;
+          # context
+          ctx-size = 65536;
         };
       };
 
       systemd.services.llama-cpp = {
-        environment = {
-          # RX 6800S identifies as gfx1032; force ROCm override to supported gfx1030
-          HSA_OVERRIDE_GFX_VERSION = "10.3.0";
-          HIP_VISIBLE_DEVICES = "0";
+        environment = hostProfile.env // {
           LLAMA_CACHE = "/home/${username}/Documents/llama.cpp";
         };
         serviceConfig = {
@@ -86,6 +93,7 @@ _: {
           DynamicUser = lib.mkForce false;
           ProtectHome = lib.mkForce false;
           LimitMEMLOCK = "infinity";
+          LimitCORE = 0;
         };
       };
     };

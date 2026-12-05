@@ -39,6 +39,7 @@
         # vncviewer
         # ollama
         # llamacpp
+        # strata
         # openwebui
         # openmuse
         # determinate

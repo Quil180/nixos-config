@@ -41,6 +41,18 @@
       repo = "creamlinux-installer";
       flake = false;
     };
+    llama-cpp = {
+      type = "github";
+      owner = "ggml-org";
+      repo = "llama.cpp";
+      flake = false;
+    };
+    strata = {
+      type = "github";
+      owner = "Niko1221";
+      repo = "Strata";
+      flake = false;
+    };
   };
 
   outputs =
@@ -116,7 +128,6 @@
             # standalone (homeConfigurations) or integrated into a host.
             homeUpstreamModules = [
               inputs.stylix.homeModules.stylix
-              inputs.hyprland.homeManagerModules.default
               inputs.nixcord.homeModules.nixcord
               inputs.nix-flatpak.homeManagerModules.nix-flatpak
               inputs.agenix.homeManagerModules.default
@@ -424,6 +435,57 @@
                     pkgs.deadnix
                   ];
                 };
+
+                # Ad-hoc ROCm/HIP environment for building and benchmarking Strata
+                # against the locally cached Qwen4-35B-A3B GGUF.
+                devShells.strata-hip =
+                  let
+                    strataPython = pkgs.python3.withPackages (
+                      ps: with ps; [
+                        jinja2
+                        numpy
+                        pillow
+                        psutil
+                        pyyaml
+                        regex
+                        requests
+                        tqdm
+                        zstandard
+                      ]
+                    );
+                  in
+                  pkgs.mkShell {
+                    packages = [
+                      pkgs.cmake
+                      pkgs.git
+                      pkgs.ninja
+                      pkgs.pkg-config
+                      pkgs.rocmPackages.clr
+                      pkgs.rocmPackages.hipblas
+                      pkgs.rocmPackages.hipblaslt
+                      pkgs.rocmPackages.rocblas
+                      pkgs.rocmPackages.rocm-smi
+                      strataPython
+                    ];
+
+                    env = {
+                      HSA_OVERRIDE_GFX_VERSION = "10.3.0";
+                      HIP_VISIBLE_DEVICES = "0";
+                      CMAKE_HIP_COMPILER = "${pkgs.rocmPackages.clr.hipClangPath}/clang++";
+                      ROCM_PATH = "${pkgs.rocmPackages.clr}";
+                    };
+
+                    shellHook = ''
+                      qwen4_dir=(/var/cache/llama-cpp/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/*/UD-Q4_K_M)
+                      if [ -d "''${qwen4_dir[0]}" ]; then
+                        export QWEN4_GGUF_SHARD1="''${qwen4_dir[0]}/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+                        export QWEN4_GGUF_SHARD2="''${qwen4_dir[0]}/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+                      fi
+                      echo "Strata HIP shell ready (gfx1030 via HSA_OVERRIDE_GFX_VERSION=$HSA_OVERRIDE_GFX_VERSION)."
+                      echo "  QWEN4_GGUF_SHARD1=''${QWEN4_GGUF_SHARD1:-not found}"
+                      echo "  QWEN4_GGUF_SHARD2=''${QWEN4_GGUF_SHARD2:-not found}"
+                    '';
+                  };
 
                 # Lint checks, enforced: `nix flake check` (and CI) fail on any
                 # unformatted file, statix warning or unused binding. Fix with
