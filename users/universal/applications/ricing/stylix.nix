@@ -7,6 +7,9 @@ _: {
     {
       stylix = {
         enable = true;
+        # Track nixos-unstable + home-manager master without warning when Stylix's
+        # release string hasn't bumped yet after a NixOS branch-off.
+        enableReleaseChecks = false;
         polarity = "dark";
 
         image = wallpaper;

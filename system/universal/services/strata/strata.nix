@@ -17,13 +17,18 @@ _: {
           targets = "gfx1030";
           hsaOverrideGfxVersion = "10.3.0";
           hipVisibleDevices = "0";
-          vramReserveMib = 2048;
+          vramReserveMib = 448;
+          env = {
+            # On 38 GiB RAM, leave pinned-memory headroom for verify staging (--prefill 4096 / --spec 4)
+            STRATA_ARENA_PIN_GIB = "16";
+          };
         };
         moraine = {
           targets = "gfx1201";
           hsaOverrideGfxVersion = null;
           hipVisibleDevices = null;
           vramReserveMib = 1024;
+          env = { };
         };
       };
       hostProfile = rocmProfiles.${hostname} or rocmProfiles.snowflake;
@@ -143,10 +148,7 @@ _: {
       ]
       ++ lib.optional cfg.mmapExperts "--mmap-experts"
       ++ lib.optional (!cfg.mtp) "--no-mtp"
-      ++ lib.concatMap (a: [
-        "--extra-arg"
-        a
-      ]) cfg.extraArgs;
+      ++ map (a: "--extra-arg=${a}") cfg.extraArgs;
     in
     {
       # Stops strata while cardwire has the dGPU blocked (laptops only).
@@ -157,8 +159,8 @@ _: {
 
         hfRepo = lib.mkOption {
           type = lib.types.str;
-          default = "strata-engine/Qwen4-35B-A3B-Strata:Balanced";
-          description = "Hugging Face repo and optional :quant/tier selector (e.g. strata-engine/Qwen4-35B-A3B-Strata:Balanced or owner/repo:UD-Q4_K_M).";
+          default = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M";
+          description = "Hugging Face repo and optional :quant/tier selector (e.g. unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M or strata-engine/Qwen4-35B-A3B-Strata:Balanced).";
         };
 
         geometry = lib.mkOption {
@@ -205,19 +207,19 @@ _: {
 
         prefill = lib.mkOption {
           type = lib.types.int;
-          default = 2048;
+          default = 4096;
           description = "Prefill chunk size (--prefill).";
         };
 
         kv = lib.mkOption {
           type = lib.types.str;
-          default = "int8";
+          default = "k8v4";
           description = "KV cache format (--kv: fp16, int8, fp8, k8v4, q4_0).";
         };
 
         spec = lib.mkOption {
           type = lib.types.int;
-          default = 2;
+          default = 4;
           description = "Speculative / lookup draft length (--spec).";
         };
 
@@ -241,8 +243,17 @@ _: {
 
         extraArgs = lib.mkOption {
           type = lib.types.listOf lib.types.str;
-          default = [ ];
+          default = [ "--kv-grow" ];
           description = "Extra CLI arguments appended to strata engine args.";
+        };
+
+        environment = lib.mkOption {
+          type = lib.types.attrsOf lib.types.str;
+          default = hostProfile.env // {
+            STRATA_ADAPT_OVERLAP = "1";
+            STRATA_ENGINE_NICE = "0";
+          };
+          description = "Extra environment variables passed to strata.service.";
         };
       };
 
@@ -262,16 +273,18 @@ _: {
             after = [ "network-online.target" ];
             wants = [ "network-online.target" ];
 
-            environment = {
-              TMPDIR = "/var/lib/strata/tmp";
-              XDG_STATE_HOME = "/var/lib/strata/state";
-            }
-            // lib.optionalAttrs (cfg.hsaOverrideGfxVersion != null) {
-              HSA_OVERRIDE_GFX_VERSION = cfg.hsaOverrideGfxVersion;
-            }
-            // lib.optionalAttrs (cfg.hipVisibleDevices != null) {
-              HIP_VISIBLE_DEVICES = cfg.hipVisibleDevices;
-            };
+            environment =
+              cfg.environment
+              // {
+                TMPDIR = "/var/lib/strata/tmp";
+                XDG_STATE_HOME = "/var/lib/strata/state";
+              }
+              // lib.optionalAttrs (cfg.hsaOverrideGfxVersion != null) {
+                HSA_OVERRIDE_GFX_VERSION = cfg.hsaOverrideGfxVersion;
+              }
+              // lib.optionalAttrs (cfg.hipVisibleDevices != null) {
+                HIP_VISIBLE_DEVICES = cfg.hipVisibleDevices;
+              };
 
             serviceConfig = {
               User = username;

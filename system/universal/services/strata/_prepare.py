@@ -280,7 +280,8 @@ def prepare_gguf(a: argparse.Namespace, shards: list[Path]) -> int:
 
     trunk_gguf = prep_dir / "trunk.gguf" if needs_qwen4_split else shards[0]
     pack_dir = prep_dir / "pack"
-    profile_path = prep_dir / "expert-profile.bin"
+    default_profile_path = prep_dir / "expert-profile.bin"
+    custom_profile = cache_dir / "profiles" / key / "expert-profile.bin"
 
     already_prepared = False
     if stamp_file.is_file():
@@ -329,11 +330,13 @@ def prepare_gguf(a: argparse.Namespace, shards: list[Path]) -> int:
                 "--n-expert",
                 str(expert_count),
                 "--out",
-                str(profile_path),
+                str(default_profile_path),
             ]
         )
 
         stamp_file.write_text(json.dumps(stamp_expected, indent=2) + "\n")
+
+    profile_path = custom_profile if custom_profile.is_file() else default_profile_path
 
     args = [
         "--pack",

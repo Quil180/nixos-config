@@ -133,7 +133,6 @@ _: {
             # favoriteGifSearch.enable = true;
             fixImagesQuality.enable = true;
             fixSpotifyEmbeds.enable = true;
-            fixYoutubeEmbeds.enable = true;
             forceOwnerCrown.enable = true;
             gifPaste.enable = true;
             iLoveSpam.enable = true;
@@ -156,7 +155,6 @@ _: {
             silentTyping.enable = true;
             validReply.enable = true;
             volumeBooster.enable = true;
-            youtubeAdblock.enable = true;
           };
         };
       };
