@@ -12,7 +12,7 @@ _: {
       rocmProfiles = {
         snowflake = {
           targets = "gfx1030";
-          # 8 GiB VRAM: ~3.5 GiB trunk + k8v4 KV + ub256 compute + 3840 MiB MoE cache (~296 MiB headroom)
+          # 8 GiB VRAM: ~3.5 GiB trunk + k8v4 KV + ub512/draft-ub64 compute + 3840 MiB MoE cache (~234 MiB headroom)
           moeCacheMib = 3840;
           threads = 6;
           # Keep mmproj-BF16 on CPU so vision works without taking ~1.1 GiB VRAM from the MoE cache
@@ -81,8 +81,11 @@ _: {
           spec-draft-type-v = "q4_0";
           flash-attn = "on";
           parallel = 1;
-          batch-size = 1024;
-          ubatch-size = 256;
+          batch-size = 2048;
+          ubatch-size = 512;
+          spec-draft-n-ubatch = 64;
+          checkpoint-min-step = 512;
+          cache-reuse = 256;
           # Temperature and other settings
           temp = 1.0;
           top-p = 0.95;
