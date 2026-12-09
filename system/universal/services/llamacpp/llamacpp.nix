@@ -12,6 +12,11 @@ _: {
       rocmProfiles = {
         snowflake = {
           targets = "gfx1030";
+          # 8 GiB VRAM: ~3.5 GiB trunk + k8v4 KV + ub256 compute + 3840 MiB MoE cache (~296 MiB headroom)
+          moeCacheMib = 3840;
+          threads = 6;
+          # Keep mmproj-BF16 on CPU so vision works without taking ~1.1 GiB VRAM from the MoE cache
+          noMmprojOffload = true;
           env = {
             # RX 6800S identifies as gfx1032; force ROCm override to supported gfx1030
             HSA_OVERRIDE_GFX_VERSION = "10.3.0";
@@ -19,8 +24,11 @@ _: {
           };
         };
         moraine = {
-          # RX 9070 XT (RDNA4)
+          # RX 9070 XT (RDNA4, 16 GiB VRAM)
           targets = "gfx1201";
+          moeCacheMib = 9216;
+          threads = null;
+          noMmprojOffload = false;
           env = { };
         };
       };
@@ -61,9 +69,20 @@ _: {
           hf-repo = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M";
           # hf-repo = "huihui-ai/Huihui-Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-MTP-GGUF:Q4_K";
 
-          # memory management
+          # memory management & MoE GPU cache
           load-mode = "mmap";
           lazy-mode = "on";
+          cpu-moe = true;
+          moe-cache-mib = hostProfile.moeCacheMib;
+          moe-cache-cpu-share = 0.1;
+          cache-type-k = "q8_0";
+          cache-type-v = "q4_0";
+          spec-draft-type-k = "q8_0";
+          spec-draft-type-v = "q4_0";
+          flash-attn = "on";
+          parallel = 1;
+          batch-size = 1024;
+          ubatch-size = 256;
           # Temperature and other settings
           temp = 1.0;
           top-p = 0.95;
@@ -71,15 +90,21 @@ _: {
           min-p = 0.0;
           presence-penalty = 0.0;
           repeat-penalty = 1.0;
-          # Multi Token Prediction
+          # Multi Token Prediction (n-max = 1 avoids extra MoE cache misses per step)
           spec-type = "draft-mtp";
-          spec-draft-n-max = 2;
+          spec-draft-n-max = 1;
           # Reasoning maxes
           reasoning-format = "auto";
           reasoning-budget = 262144;
           predict = 393216;
-          # context
-          ctx-size = 65536;
+          # context (32k + k8v4 frees ~1.1 GiB VRAM for the MoE GPU cache)
+          ctx-size = 32768;
+        }
+        // lib.optionalAttrs (hostProfile.threads != null) {
+          inherit (hostProfile) threads;
+        }
+        // lib.optionalAttrs hostProfile.noMmprojOffload {
+          no-mmproj-offload = true;
         };
       };
 

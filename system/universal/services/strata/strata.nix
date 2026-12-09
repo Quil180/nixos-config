@@ -159,7 +159,8 @@ _: {
 
         hfRepo = lib.mkOption {
           type = lib.types.str;
-          default = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M";
+          # default = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M";
+          default = "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF:Q4_K_M";
           description = "Hugging Face repo and optional :quant/tier selector (e.g. unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M or strata-engine/Qwen4-35B-A3B-Strata:Balanced).";
         };
 

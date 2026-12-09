@@ -54,8 +54,8 @@
         # --- AI Services ---
         # hermes
         # ollama
-        # llamacpp
-        strata
+        llamacpp
+        # strata
         # openwebui
         # openmuse
       ];
