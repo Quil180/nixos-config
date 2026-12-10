@@ -146,7 +146,44 @@ def write_cfg(state_dir: Path, cfg: dict) -> None:
     print(f"strata-prepare: wrote {cfg_path}", flush=True)
 
 
-def prepare_poly(a: argparse.Namespace, shards: list[Path], mtp_sidecar: Path | None) -> int:
+def resolve_dflash2(spec: str | None, hf_cache_dir: Path) -> Path | None:
+    """Resolve a local DFlash2 path or Hugging Face repo containing config.json + model.safetensors."""
+    if not spec:
+        return None
+    local = Path(spec)
+    if local.exists():
+        return local
+
+    from huggingface_hub import hf_hub_download
+
+    hf_cache_dir.mkdir(parents=True, exist_ok=True)
+    snap_dir: Path | None = None
+    for local_only in (True, False):
+        try:
+            for fname in ("config.json", "model.safetensors"):
+                p = Path(
+                    hf_hub_download(
+                        repo_id=spec,
+                        filename=fname,
+                        cache_dir=str(hf_cache_dir),
+                        local_files_only=local_only,
+                    )
+                )
+                snap_dir = p.parent
+            return snap_dir
+        except Exception:
+            if not local_only:
+                raise
+            print(f"strata-prepare: downloading DFlash2 drafter from {spec}", flush=True)
+    return snap_dir
+
+
+def prepare_poly(
+    a: argparse.Namespace,
+    shards: list[Path],
+    mtp_sidecar: Path | None,
+    dflash2_dir: Path | None = None,
+) -> int:
     cache_dir = Path(a.cache_dir)
     state_dir = Path(a.state_dir)
     tools_dir = Path(a.tools_dir)
@@ -227,7 +264,9 @@ def prepare_poly(a: argparse.Namespace, shards: list[Path], mtp_sidecar: Path | 
     if a.ram_experts_mib is not None:
         args += ["--ram-experts-mib", str(a.ram_experts_mib)]
 
-    if a.no_mtp:
+    if dflash2_dir is not None:
+        args += ["--draft-model", str(dflash2_dir)]
+    elif a.no_mtp:
         args.append("--no-draft")
     elif not has_embedded_mtp and mtp_sidecar is not None:
         args += ["--draft-model", str(mtp_sidecar)]
@@ -247,7 +286,9 @@ def prepare_poly(a: argparse.Namespace, shards: list[Path], mtp_sidecar: Path | 
         "log": str(state_dir / "strata-engine.log"),
         "args": args,
     }
-    if a.no_mtp:
+    if dflash2_dir is not None:
+        cfg["drafting"] = "dflash2"
+    elif a.no_mtp:
         cfg["mtp"] = False
 
     write_cfg(state_dir, cfg)
@@ -272,6 +313,7 @@ def main() -> int:
     ap.add_argument("--cold-q2-lut", action="store_true")
     ap.add_argument("--ram-experts-mib", type=int, default=None)
     ap.add_argument("--no-mtp", action="store_true")
+    ap.add_argument("--dflash2-repo", default=None)
     ap.add_argument("--extra-arg", action="append", default=[])
     a = ap.parse_args()
 
@@ -280,16 +322,18 @@ def main() -> int:
     state_dir.mkdir(parents=True, exist_ok=True)
     (state_dir / "tmp").mkdir(parents=True, exist_ok=True)
 
+    dflash2_dir = resolve_dflash2(a.dflash2_repo, cache_dir / "hf")
+
     local_path = Path(a.hf_repo)
     if local_path.is_file():
         sibling_mtps = sorted(local_path.parent.glob("mtp-*.gguf"))
-        return prepare_poly(a, [local_path], sibling_mtps[0] if sibling_mtps else None)
+        return prepare_poly(a, [local_path], sibling_mtps[0] if sibling_mtps else None, dflash2_dir)
 
     repo_id, selector = parse_hf_spec(a.hf_repo)
     cached_ggufs, cached_mtp = find_in_llamacpp_cache(Path(a.llamacpp_cache), repo_id, selector)
     if cached_ggufs:
         print(f"strata-prepare: reusing llama-cpp cached shards for {a.hf_repo}", flush=True)
-        return prepare_poly(a, cached_ggufs, cached_mtp)
+        return prepare_poly(a, cached_ggufs, cached_mtp, dflash2_dir)
 
     from huggingface_hub import HfApi, hf_hub_download
 
@@ -311,13 +355,13 @@ def main() -> int:
             shards.append(Path(hf_hub_download(repo_id=repo_id, filename=ngram_rel, cache_dir=str(hf_cache_dir))))
 
     mtp_sidecar: Path | None = None
-    if not a.no_mtp and not has_embedded_mtp:
+    if not a.dflash2_repo and not a.no_mtp and not has_embedded_mtp:
         mtp_rel = match_sidecar_mtp(files, selector)
         if mtp_rel:
             print(f"strata-prepare: downloading sidecar MTP {mtp_rel}", flush=True)
             mtp_sidecar = Path(hf_hub_download(repo_id=repo_id, filename=mtp_rel, cache_dir=str(hf_cache_dir)))
 
-    return prepare_poly(a, shards, mtp_sidecar)
+    return prepare_poly(a, shards, mtp_sidecar, dflash2_dir)
 
 
 if __name__ == "__main__":

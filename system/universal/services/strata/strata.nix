@@ -147,7 +147,8 @@ _: {
       ++ lib.optional cfg.coldLut "--cold-lut"
       ++ lib.optional cfg.coldQ2Lut "--cold-q2-lut"
       ++ lib.optional (cfg.ramExpertsMib != null) "--ram-experts-mib=${toString cfg.ramExpertsMib}"
-      ++ lib.optional (!cfg.mtp) "--no-mtp"
+      ++ lib.optional (!cfg.mtp && !cfg.dflash2) "--no-mtp"
+      ++ lib.optional cfg.dflash2 "--dflash2-repo=${cfg.dflash2Repo}"
       ++ map (a: "--extra-arg=${a}") cfg.extraArgs;
     in
     {
@@ -221,6 +222,18 @@ _: {
           type = lib.types.bool;
           default = true;
           description = "Enable embedded MTP or standalone mtp-*.gguf speculative drafting (when false, passes --no-draft).";
+        };
+
+        dflash2 = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Enable Qwen4 DFlash2 block-diffusion speculative drafting (--draft-model) instead of MTP.";
+        };
+
+        dflash2Repo = lib.mkOption {
+          type = lib.types.str;
+          default = "RadixArk/Qwen4-35B-A3B-Dflash2";
+          description = "Hugging Face repo (with config.json + model.safetensors) or local directory/safetensors path for DFlash2.";
         };
 
         basinkv = lib.mkOption {
