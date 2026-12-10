@@ -213,13 +213,16 @@
         config = {
           common = {
             default = [ "gtk" ];
-            "org.freedesktop.portal.OpenURI" = [ "gtk" ];
+            "org.freedesktop.impl.portal.FileChooser" = [ "gtk" ];
+            "org.freedesktop.impl.portal.OpenURI" = [ "gtk" ];
           };
           hyprland = {
             default = [
               "hyprland"
+              "gtk"
             ];
-            "org.freedesktop.portal.OpenURI" = [ "hyprland" ];
+            "org.freedesktop.impl.portal.FileChooser" = [ "gtk" ];
+            "org.freedesktop.impl.portal.OpenURI" = [ "gtk" ];
           };
         };
       };
