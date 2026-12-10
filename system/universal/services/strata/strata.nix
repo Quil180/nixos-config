@@ -77,6 +77,8 @@ _: {
 
         cmakeDir = "../engine";
 
+        patches = [ ./patches/0001-hip-flash256-attend-batch.patch ];
+
         # On Nixpkgs, hipblas lives in a separate store path from clr/hip::host;
         # strata_poly_mmq includes hipblas via hip_compat/cublas_v2.h without linking it.
         postPatch = ''

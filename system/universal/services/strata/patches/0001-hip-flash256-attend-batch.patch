@@ -1,0 +1,396 @@
+--- /dev/null	2026-12-09 22:45:44.250748157 -0600
++++ b/engine/src/poly/hip_flash256.cuh	2026-12-10 00:40:08.883915971 -0600
+@@ -0,0 +1,368 @@
++// HIP Wave32 FlashAttention-2 for head dim 256, GQA groups of 8 or 16, FP16 KV caches.
++// Eliminates intermediate FP32 score / FP16 weight buffers and rocBLAS round-trips in attend_batch(),
++// supporting both causal and full (whole=true) attention with optional log-sum-exp output (ml_out).
++#pragma once
++
++#include <hip/hip_fp16.h>
++#include <hip/hip_runtime.h>
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++namespace strata::poly::hip_flash256 {
++
++using half2_raw = __fp16 __attribute__((ext_vector_type(2)));
++
++constexpr int kDim = 256;
++constexpr int kTk = 32;
++constexpr int kThreads = 256;
++constexpr int kQ = 64;   // 8 waves x 8 heads per block
++
++__device__ __forceinline__ float fdot2_acc(half2_raw a, half2_raw b, float c) {
++#if __has_builtin(__builtin_amdgcn_fdot2) && \
++    (defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1033__) || \
++     defined(__gfx1034__) || defined(__gfx1035__) || defined(__gfx1036__) || \
++     defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || \
++     defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1200__) || defined(__gfx1201__))
++    return __builtin_amdgcn_fdot2(a, b, c, false);
++#else
++    return c + float(a[0]) * float(b[0]) + float(a[1]) * float(b[1]);
++#endif
++}
++
++__device__ __forceinline__ half2_raw mk_h2(__fp16 a, __fp16 b) {
++    half2_raw r;
++    r[0] = a;
++    r[1] = b;
++    return r;
++}
++
++__device__ __forceinline__ half2_raw f2_to_h2(float a, float b) {
++    return mk_h2(static_cast<__fp16>(a), static_cast<__fp16>(b));
++}
++
++__device__ __forceinline__ float neg_inf_bits() {
++    const uint32_t bits = 0xff800000u;
++    float f;
++    std::memcpy(&f, &bits, sizeof(f));
++    return f;
++}
++
++__device__ __forceinline__ void pair_v(const uint4& va, const uint4& vb, uint4& out_lo, uint4& out_hi) {
++    const uint32_t* ua = reinterpret_cast<const uint32_t*>(&va);
++    const uint32_t* ub = reinterpret_cast<const uint32_t*>(&vb);
++    uint32_t o0[4], o1[4];
++    o0[0] = __builtin_amdgcn_perm(ub[0], ua[0], 0x05040100u);
++    o0[1] = __builtin_amdgcn_perm(ub[0], ua[0], 0x07060302u);
++    o0[2] = __builtin_amdgcn_perm(ub[1], ua[1], 0x05040100u);
++    o0[3] = __builtin_amdgcn_perm(ub[1], ua[1], 0x07060302u);
++    o1[0] = __builtin_amdgcn_perm(ub[2], ua[2], 0x05040100u);
++    o1[1] = __builtin_amdgcn_perm(ub[2], ua[2], 0x07060302u);
++    o1[2] = __builtin_amdgcn_perm(ub[3], ua[3], 0x05040100u);
++    o1[3] = __builtin_amdgcn_perm(ub[3], ua[3], 0x07060302u);
++    out_lo = *reinterpret_cast<const uint4*>(o0);
++    out_hi = *reinterpret_cast<const uint4*>(o1);
++}
++
++inline bool enabled() {
++    static const bool on = [] {
++        const char* v = std::getenv("STRATA_HIP_FLASH256");
++        return !(v && v[0] == '0' && v[1] == '\0');
++    }();
++    return on;
++}
++
++__global__ void scale_q_to_half_kernel(const float* __restrict__ q, half2_raw* __restrict__ qh,
++                                       size_t total_h2, float scale_log2) {
++    const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
++    if (i >= total_h2) return;
++    const float2 v = reinterpret_cast<const float2*>(q)[i];
++    qh[i] = f2_to_h2(v.x * scale_log2, v.y * scale_log2);
++}
++
++template <int G, bool HAS_QH>
++__global__ void __launch_bounds__(kThreads, HAS_QH ? 2 : 1)
++flash256_kernel(const float* __restrict__ q_f32, const half2_raw* __restrict__ qh,
++                const uint16_t* __restrict__ kcache, const uint16_t* __restrict__ vcache,
++                float* __restrict__ out, float* __restrict__ ml_out,
++                int rows, int n_head, int kv_heads, long long pos,
++                float scale_log2, bool whole, long long whole_kv_end) {
++    constexpr int TQ = (G == 8) ? 8 : 4;
++    // LDS: when HAS_QH is true, Q is streamed uniformly per wave from Scalar/L1 cache,
++    // leaving LDS at 20,992 B (allowing 2+ workgroups/CU); when false, Q sits in Qs (53,760 B).
++    __shared__ __align__(16) half2_raw Qs[HAS_QH ? 1 : kQ][HAS_QH ? 1 : (kDim / 2)];
++    __shared__ __align__(16) uint4 KV_s[1056];   // max(Ks[128][33], Vs[16][32][2]) = 16,896 B
++    __shared__ __align__(16) half2_raw P_s[kQ][kTk / 2];
++
++    half2_raw (*Ks)[kTk + 1] = reinterpret_cast<half2_raw (*)[kTk + 1]>(KV_s);
++    uint4 (*Vs)[32][2] = reinterpret_cast<uint4 (*)[32][2]>(KV_s);
++
++    const int g = blockIdx.y;
++    const int tid = threadIdx.x;
++    const int tx = tid & 31;
++    const int ty = tid >> 5;
++    const int t0 = (gridDim.x - 1 - blockIdx.x) * TQ;
++    const int tok = t0 + ((G == 8) ? ty : (ty >> 1));
++    const int h_base = (G == 8) ? (g * 8) : (g * 16 + (ty & 1) * 8);
++
++    if constexpr (!HAS_QH) {
++        for (int i = tid; i < kQ * (kDim / 2); i += kThreads) {
++            const int qi = i / (kDim / 2);
++            const int d2 = i % (kDim / 2);
++            const int t = t0 + (qi / G);
++            const int h = g * G + (qi % G);
++            half2_raw v = mk_h2(static_cast<__fp16>(0.0f), static_cast<__fp16>(0.0f));
++            if (t < rows) {
++                const float2 qv = *reinterpret_cast<const float2*>(
++                    q_f32 + (static_cast<size_t>(t) * n_head + h) * kDim + d2 * 2);
++                v = f2_to_h2(qv.x * scale_log2, qv.y * scale_log2);
++            }
++            Qs[qi][d2] = v;
++        }
++    }
++
++    const int hw = tx >> 4;
++    const int kx = tx & 15;
++
++    float O[8][8] = {};
++    float m[8], l[8];
++#pragma unroll
++    for (int r = 0; r < 8; ++r) {
++        m[r] = -1e30f;
++        l[r] = 0.0f;
++    }
++
++    const long long hi = whole ? whole_kv_end : (pos + min(t0 + TQ, rows));
++    const long long last = whole ? (whole_kv_end - 1) : 0;
++
++    auto load_k = [&](long long k0, uint4 (&kr)[4]) {
++#pragma unroll
++        for (int u = 0; u < 4; ++u) {
++            const int i = tid + u * kThreads;
++            const int r = i >> 5;
++            const int c = i & 31;
++            const long long key = k0 + r;
++            kr[u] = (key < hi)
++                        ? *reinterpret_cast<const uint4*>(
++                              kcache + (static_cast<size_t>(key) * kv_heads + g) * kDim + c * 8)
++                        : make_uint4(0, 0, 0, 0);
++        }
++    };
++    auto store_k = [&](const uint4 (&kr)[4]) {
++#pragma unroll
++        for (int u = 0; u < 4; ++u) {
++            const int i = tid + u * kThreads;
++            const int r = i >> 5;
++            const int c = i & 31;
++            const half2_raw* h2p = reinterpret_cast<const half2_raw*>(&kr[u]);
++#pragma unroll
++            for (int e = 0; e < 4; ++e) Ks[c * 4 + e][r] = h2p[e];
++        }
++    };
++    auto load_v = [&](long long k0, uint4 (&vr)[4]) {
++        const long long r0 = k0 + 2 * ty;
++        const long long r1 = k0 + 16 + 2 * ty;
++        vr[0] = (r0 + 0 < hi)
++                    ? *reinterpret_cast<const uint4*>(
++                          vcache + (static_cast<size_t>(r0 + 0) * kv_heads + g) * kDim + tx * 8)
++                    : make_uint4(0, 0, 0, 0);
++        vr[1] = (r0 + 1 < hi)
++                    ? *reinterpret_cast<const uint4*>(
++                          vcache + (static_cast<size_t>(r0 + 1) * kv_heads + g) * kDim + tx * 8)
++                    : make_uint4(0, 0, 0, 0);
++        vr[2] = (r1 + 0 < hi)
++                    ? *reinterpret_cast<const uint4*>(
++                          vcache + (static_cast<size_t>(r1 + 0) * kv_heads + g) * kDim + tx * 8)
++                    : make_uint4(0, 0, 0, 0);
++        vr[3] = (r1 + 1 < hi)
++                    ? *reinterpret_cast<const uint4*>(
++                          vcache + (static_cast<size_t>(r1 + 1) * kv_heads + g) * kDim + tx * 8)
++                    : make_uint4(0, 0, 0, 0);
++    };
++    auto store_v = [&](const uint4 (&vr)[4]) {
++        uint4 lo0, hi0, lo1, hi1;
++        pair_v(vr[0], vr[1], lo0, hi0);
++        pair_v(vr[2], vr[3], lo1, hi1);
++        Vs[ty][tx][0] = lo0;
++        Vs[ty][tx][1] = hi0;
++        Vs[8 + ty][tx][0] = lo1;
++        Vs[8 + ty][tx][1] = hi1;
++    };
++
++    const half2_raw* qbase = nullptr;
++    if constexpr (HAS_QH) {
++        qbase = (tok < rows) ? (qh + (static_cast<size_t>(tok) * n_head + h_base) * (kDim / 2)) : qh;
++    }
++    const size_t qh_stride = kDim / 2;
++
++    uint4 kr[4], vr[4];
++    if (0 < hi) load_k(0, kr);
++    for (long long k0 = 0; k0 < hi; k0 += kTk) {
++        const bool more = k0 + kTk < hi;
++        store_k(kr);
++        __syncthreads();
++        load_v(k0, vr);
++
++        float s[4][2] = {};
++        if (tok < rows) {
++            for (int d2 = 0; d2 < kDim / 2; d2 += 4) {
++                half2_raw kA[4], kB[4];
++#pragma unroll
++                for (int e = 0; e < 4; ++e) {
++                    kA[e] = Ks[d2 + e][2 * kx + 0];
++                    kB[e] = Ks[d2 + e][2 * kx + 1];
++                }
++#pragma unroll
++                for (int h = 0; h < 4; ++h) {
++                    const uint4 qv_u4 = [&]() -> uint4 {
++                        if constexpr (HAS_QH) {
++                            return *reinterpret_cast<const uint4*>(qbase + (hw * 4 + h) * qh_stride + d2);
++                        } else {
++                            return *reinterpret_cast<const uint4*>(&Qs[ty * 8 + hw * 4 + h][d2]);
++                        }
++                    }();
++                    const half2_raw* qv = reinterpret_cast<const half2_raw*>(&qv_u4);
++#pragma unroll
++                    for (int e = 0; e < 4; ++e) {
++                        s[h][0] = fdot2_acc(qv[e], kA[e], s[h][0]);
++                        s[h][1] = fdot2_acc(qv[e], kB[e], s[h][1]);
++                    }
++                }
++            }
++        }
++        const long long own = whole ? last : (pos + tok);
++        const long long kp0 = k0 + 2 * kx;
++        const long long kp1 = kp0 + 1;
++        const bool m0 = (tok >= rows || kp0 >= hi || kp0 > own);
++        const bool m1 = (tok >= rows || kp1 >= hi || kp1 > own);
++        float alpha_all[8];
++#pragma unroll
++        for (int h = 0; h < 4; ++h) {
++            if (m0) s[h][0] = -1e30f;
++            if (m1) s[h][1] = -1e30f;
++            float mx = fmaxf(s[h][0], s[h][1]);
++            for (int o = 8; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor(mx, o, 32));
++            const int hh = hw * 4 + h;
++            const float m_old = m[hh];
++            const float m_new = fmaxf(m_old, mx);
++            const float alpha = (m_new <= -1e29f) ? 0.0f : exp2f(m_old - m_new);
++            const float p0 = (m_new <= -1e29f || s[h][0] <= -1e29f) ? 0.0f : exp2f(s[h][0] - m_new);
++            const float p1 = (m_new <= -1e29f || s[h][1] <= -1e29f) ? 0.0f : exp2f(s[h][1] - m_new);
++            float psum = p0 + p1;
++            for (int o = 8; o > 0; o >>= 1) psum += __shfl_xor(psum, o, 32);
++            P_s[ty * 8 + hh][kx] = f2_to_h2(p0, p1);
++            m[hh] = m_new;
++            l[hh] = l[hh] * alpha + psum;
++            const float a_other = __shfl_xor(alpha, 16, 32);
++            alpha_all[hh] = alpha;
++            alpha_all[(hw ^ 1) * 4 + h] = a_other;
++        }
++#pragma unroll
++        for (int h = 0; h < 8; ++h) {
++            if (alpha_all[h] != 1.0f) {
++#pragma unroll
++                for (int d = 0; d < 8; ++d) O[h][d] *= alpha_all[h];
++            }
++        }
++        __syncthreads();
++        store_v(vr);
++        __syncthreads();
++        if (more) load_k(k0 + kTk, kr);
++
++        for (int k2 = 0; k2 < kTk / 2; ++k2) {
++            const uint4 vlo = Vs[k2][tx][0];
++            const uint4 vhi = Vs[k2][tx][1];
++            const half2_raw* vh0 = reinterpret_cast<const half2_raw*>(&vlo);
++            const half2_raw* vh1 = reinterpret_cast<const half2_raw*>(&vhi);
++#pragma unroll
++            for (int h = 0; h < 8; ++h) {
++                const half2_raw p01 = P_s[ty * 8 + h][k2];
++#pragma unroll
++                for (int d = 0; d < 4; ++d) {
++                    O[h][d]     = fdot2_acc(p01, vh0[d], O[h][d]);
++                    O[h][d + 4] = fdot2_acc(p01, vh1[d], O[h][d + 4]);
++                }
++            }
++        }
++        __syncthreads();
++    }
++
++#pragma unroll
++    for (int h = 0; h < 4; ++h) {
++        const float m_o = __shfl_xor(m[hw * 4 + h], 16, 32);
++        const float l_o = __shfl_xor(l[hw * 4 + h], 16, 32);
++        m[(hw ^ 1) * 4 + h] = m_o;
++        l[(hw ^ 1) * 4 + h] = l_o;
++    }
++
++    if (tok < rows) {
++#pragma unroll
++        for (int h = 0; h < 8; ++h) {
++            const int head = h_base + h;
++            const float inv_l = l[h] > 0.0f ? (1.0f / l[h]) : 0.0f;
++            float* yp = out + (static_cast<size_t>(tok) * n_head + head) * kDim + tx * 8;
++            *reinterpret_cast<float4*>(yp) =
++                make_float4(O[h][0] * inv_l, O[h][1] * inv_l, O[h][2] * inv_l, O[h][3] * inv_l);
++            *reinterpret_cast<float4*>(yp + 4) =
++                make_float4(O[h][4] * inv_l, O[h][5] * inv_l, O[h][6] * inv_l, O[h][7] * inv_l);
++            if (ml_out && tx == 0) {
++                ml_out[2 * (static_cast<size_t>(tok) * n_head + head) + 0] =
++                    (m[h] <= -1e29f) ? neg_inf_bits() : (m[h] * 0.6931471805599453f);
++                ml_out[2 * (static_cast<size_t>(tok) * n_head + head) + 1] = l[h];
++            }
++        }
++    }
++}
++
++inline void run(const float* q, const uint16_t* kcache, const uint16_t* vcache, int64_t pos, int rows,
++                size_t score_floats, float* work, float* out, int n_head, int kv_heads, float scale,
++                void* stream, bool whole, float* ml_out, size_t max_chunk_results) {
++    if (rows <= 0) return;
++    const int per = n_head / kv_heads;
++    const int tq = (per == 8) ? 8 : 4;
++    const float scale_log2 = scale * 1.4426950408889634f;
++    const long long whole_kv_end = whole ? (pos + rows) : 0;
++    const size_t cells = score_floats / 3 * 2;
++    const size_t chunk_cap = std::min<size_t>(
++        {size_t(rows), size_t(65535 / n_head),
++         score_floats > 0 ? std::max<size_t>(1, cells / size_t(n_head)) : size_t(rows),
++         std::max<size_t>(16, max_chunk_results / (size_t(n_head) * kDim * sizeof(float)))});
++    hipStream_t s = static_cast<hipStream_t>(stream);
++
++    for (int first = 0, c = 0; first < rows; first += c) {
++        c = static_cast<int>(std::min<size_t>(size_t(rows - first), chunk_cap));
++        const float* q_sub = q + size_t(first) * n_head * kDim;
++        float* out_sub = out + size_t(first) * n_head * kDim;
++        float* ml_sub = ml_out ? (ml_out + 2 * size_t(first) * n_head) : nullptr;
++        const dim3 grid(static_cast<unsigned>((c + tq - 1) / tq), static_cast<unsigned>(kv_heads));
++        if (work) {
++            half2_raw* qh = reinterpret_cast<half2_raw*>(work);
++            const size_t total_h2 = size_t(c) * n_head * (kDim / 2);
++            hipLaunchKernelGGL(scale_q_to_half_kernel, dim3(static_cast<unsigned>((total_h2 + 255) / 256)),
++                               dim3(256), 0, s, q_sub, qh, total_h2, scale_log2);
++            if (per == 8) {
++                hipLaunchKernelGGL((flash256_kernel<8, true>), grid, dim3(kThreads), 0, s, q_sub, qh, kcache, vcache,
++                                   out_sub, ml_sub, c, n_head, kv_heads, static_cast<long long>(pos + first),
++                                   scale_log2, whole, whole_kv_end);
++            } else {
++                hipLaunchKernelGGL((flash256_kernel<16, true>), grid, dim3(kThreads), 0, s, q_sub, qh, kcache, vcache,
++                                   out_sub, ml_sub, c, n_head, kv_heads, static_cast<long long>(pos + first),
++                                   scale_log2, whole, whole_kv_end);
++            }
++        } else {
++            if (per == 8) {
++                hipLaunchKernelGGL((flash256_kernel<8, false>), grid, dim3(kThreads), 0, s, q_sub, nullptr, kcache,
++                                   vcache, out_sub, ml_sub, c, n_head, kv_heads, static_cast<long long>(pos + first),
++                                   scale_log2, whole, whole_kv_end);
++            } else {
++                hipLaunchKernelGGL((flash256_kernel<16, false>), grid, dim3(kThreads), 0, s, q_sub, nullptr, kcache,
++                                   vcache, out_sub, ml_sub, c, n_head, kv_heads, static_cast<long long>(pos + first),
++                                   scale_log2, whole, whole_kv_end);
++            }
++        }
++    }
++}
++
++}  // namespace strata::poly::hip_flash256
+--- a/engine/src/poly/kernels.cu	1969-12-31 18:00:01.000000000 -0600
++++ b/engine/src/poly/kernels.cu	2026-12-10 00:40:15.343926831 -0600
+@@ -14,6 +14,7 @@
+ #include <cuda_fp16.h>
+ #include <cuda_runtime.h>
+ #if defined(STRATA_USE_HIP)
++#include "hip_flash256.cuh"
+ #include "hip_prefill_gemm.cuh"
+ #include "hip_split_attend.cuh"
+ #include "hip_value_split.cuh"
+@@ -5405,6 +5406,14 @@
+             scale * 1.44269504f);
+         return;
+     }
++#if defined(STRATA_USE_HIP)
++    if (dim == 256 && (per == 8 || per == 16) && window == 0 && ring == 0 && !sinks &&
++        kq8.codes == nullptr && vq8.codes == nullptr && !bias && hip_flash256::enabled()) {
++        hip_flash256::run(q, kcache, vcache, pos, rows, score_floats, work, out, n_head, kv_heads, scale, stream,
++                          whole, ml_out, kAttendResults);
++        return;
++    }
++#endif
+     const cublasHandle_t h = (cublasHandle_t) blas;
+     const float one = 1.0f, zero = 0.0f;
+     const long long last = whole ? pos + rows - 1 : -1;
