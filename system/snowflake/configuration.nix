@@ -54,9 +54,9 @@
         # --- AI Services ---
         # hermes
         # ollama
-        llamacpp
-        # strata
-        # openwebui
+        # llamacpp
+        strata
+        openwebui
         # openmuse
       ];
 
@@ -66,6 +66,21 @@
       };
 
       environment.systemPackages = [ pkgs.btop-rocm ];
+
+      services.strata = {
+        maxContext = 262144;
+        basinkv = true;
+        extraArgs = [
+          "--tail-skip"
+          "4"
+          "--defer-rank"
+          "4"
+          "--basinkv-index"
+          "sphere"
+          "--basinkv-kv-quant"
+          "wht_int4"
+        ];
+      };
 
       # Making it so that home is ACTUALLY wiped
       persist.wipeHome = true;

@@ -13,18 +13,22 @@
 
       # Check if local model inference backends are currently enabled on this host
       hasLlamacpp = config.services.llama-cpp.enable or false;
+      hasStrata = config.services.strata.enable or false;
       hasOllama = config.services.ollama.enable or false;
 
       # Resolve effective backend:
       # If "auto" (default):
       #   1. llama.cpp if active (:8080)
-      #   2. ollama if active (:11434)
-      #   3. OpenRouter by default when neither local backend is enabled
+      #   2. strata (PolyStrata) if active (:8080)
+      #   3. ollama if active (:11434)
+      #   4. OpenRouter by default when neither local backend is enabled
       effectiveBackend =
         if cfg.backend != "auto" then
           cfg.backend
         else if hasLlamacpp then
           "llamacpp"
+        else if hasStrata then
+          "strata"
         else if hasOllama then
           "ollama"
         else
@@ -49,6 +53,22 @@
             apiKey = "not-needed";
             chatCompletions = "true";
             providerName = "Local llama.cpp (${cfg.llamacppEndpoint})";
+          }
+        else if effectiveBackend == "strata" then
+          {
+            baseUrl = "http://${config.services.strata.host or "127.0.0.1"}:${
+              toString (config.services.strata.port or 8080)
+            }/v1";
+            model =
+              if cfg.model != null then
+                cfg.model
+              else
+                "openai/" + (config.services.strata.hfRepo or "local-model");
+            apiKey = "not-needed";
+            chatCompletions = "true";
+            providerName = "Local PolyStrata (http://${config.services.strata.host or "127.0.0.1"}:${
+              toString (config.services.strata.port or 8080)
+            }/v1)";
           }
         else if effectiveBackend == "ollama" then
           {
@@ -175,15 +195,17 @@
           type = lib.types.enum [
             "auto"
             "llamacpp"
+            "strata"
             "ollama"
             "openrouter"
           ];
           default = "auto";
           description = ''
             Backend selection for model inferences:
-            - "auto" (default): Checks if llamacpp or ollama is active on the host.
-              If neither is enabled, defaults automatically to OpenRouter.
+            - "auto" (default): Checks if llamacpp, strata, or ollama is active on the host.
+              If none are enabled, defaults automatically to OpenRouter.
             - "llamacpp": Force local llama.cpp endpoint (:8080).
+            - "strata": Force local PolyStrata endpoint (:8080).
             - "ollama": Force local Ollama endpoint (:11434).
             - "openrouter": Force OpenRouter API.
           '';
@@ -369,6 +391,7 @@
             "docker.service"
           ]
           ++ lib.optional hasLlamacpp "llama-cpp.service"
+          ++ lib.optional hasStrata "strata.service"
           ++ lib.optional hasOllama "ollama.service";
           wants = [ "docker.service" ];
 

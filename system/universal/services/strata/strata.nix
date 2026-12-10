@@ -18,8 +18,8 @@ _: {
           hsaOverrideGfxVersion = "10.3.0";
           hipVisibleDevices = "0";
           vramReserveMib = 448;
+          threads = 8;
           env = {
-            # On 38 GiB RAM, leave pinned-memory headroom for verify staging (--prefill 4096 / --spec 4)
             STRATA_ARENA_PIN_GIB = "16";
           };
         };
@@ -28,6 +28,7 @@ _: {
           hsaOverrideGfxVersion = null;
           hipVisibleDevices = null;
           vramReserveMib = 1024;
+          threads = null;
           env = { };
         };
       };
@@ -49,8 +50,8 @@ _: {
       );
 
       strataPkg = pkgs.stdenv.mkDerivation {
-        pname = "strata-hip";
-        version = "0.1.74.2";
+        pname = "polystrata-hip";
+        version = inputs.strata.shortRev or "unstable";
         src = inputs.strata;
 
         nativeBuildInputs = [
@@ -69,37 +70,35 @@ _: {
 
         cmakeDir = "../engine";
 
+        # On Nixpkgs, hipblas lives in a separate store path from clr/hip::host;
+        # strata_poly_mmq includes hipblas via hip_compat/cublas_v2.h without linking it.
+        postPatch = ''
+          substituteInPlace engine/cmake/strata_poly.cmake \
+            --replace-fail \
+              'target_link_libraries(strata_poly_mmq PUBLIC strata_kernels ''${_strata_gpu_runtime_target})' \
+              'target_link_libraries(strata_poly_mmq PUBLIC strata_kernels ''${_strata_gpu_runtime_target} ''${_strata_gpu_blas_target})'
+        '';
+
         cmakeFlags = [
           (lib.cmakeFeature "CMAKE_BUILD_TYPE" "Release")
           (lib.cmakeBool "STRATA_ENABLE_HIP" true)
           (lib.cmakeBool "STRATA_ENABLE_CUDA" false)
           (lib.cmakeBool "STRATA_BUILD_TESTS" false)
-          (lib.cmakeFeature "STRATA_GEOMETRY" cfg.geometry)
+          (lib.cmakeBool "STRATA_BUILD_POLY" true)
           (lib.cmakeFeature "CMAKE_HIP_ARCHITECTURES" cfg.rocmGpuTargets)
           (lib.cmakeFeature "CMAKE_HIP_COMPILER" "${pkgs.rocmPackages.clr.hipClangPath}/clang++")
         ];
 
         ninjaFlags = [
-          "strata"
+          "strata-poly"
           "strata-device"
         ];
-
-        postBuild = ''
-          cmake -G Ninja -S ../engine/src/q4lite -B ../build-q4lite \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DQ4LITE_HIP=ON \
-            -DQ4LITE_HIP_ARCH=${lib.escapeShellArg cfg.rocmGpuTargets} \
-            -DQ4LITE_VENDORED_ZSTD=ON \
-            -DCMAKE_CXX_FLAGS=-DSTRATA_GGUF_MAIN_DISABLED=1 \
-            -DCMAKE_HIP_COMPILER=${pkgs.rocmPackages.clr.hipClangPath}/clang++
-          cmake --build ../build-q4lite --target strata-q4-lite -j "$NIX_BUILD_CORES"
-        '';
 
         installPhase = ''
           runHook preInstall
 
           mkdir -p $out/bin $out/share/strata
-          install -m 755 strata strata-device ../build-q4lite/strata-q4-lite $out/bin/
+          install -m 755 strata-poly strata-device $out/bin/
           cp -r ${inputs.strata}/terminal $out/share/strata/terminal
           chmod -R u+w $out/share/strata/terminal
 
@@ -129,24 +128,23 @@ _: {
         "/var/cache/strata"
         "--state-dir"
         "/var/lib/strata"
-        "--strata-bin"
-        "${strataPkg}/bin/strata"
-        "--strata-q4-lite-bin"
-        "${strataPkg}/bin/strata-q4-lite"
+        "--strata-poly-bin"
+        "${strataPkg}/bin/strata-poly"
         "--tools-dir"
         "${strataPkg}/share/strata/terminal/tools"
-        "--prefill"
-        (toString cfg.prefill)
         "--max-context"
         (toString cfg.maxContext)
         "--kv"
         cfg.kv
-        "--spec"
-        (toString cfg.spec)
         "--vram-reserve-mib"
         (toString cfg.vramReserveMib)
       ]
-      ++ lib.optional cfg.mmapExperts "--mmap-experts"
+      ++ lib.optional (cfg.threads != null) "--threads=${toString cfg.threads}"
+      ++ lib.optional cfg.basinkv "--basinkv"
+      ++ lib.optional cfg.vramPool "--vram-pool"
+      ++ lib.optional cfg.coldLut "--cold-lut"
+      ++ lib.optional cfg.coldQ2Lut "--cold-q2-lut"
+      ++ lib.optional (cfg.ramExpertsMib != null) "--ram-experts-mib=${toString cfg.ramExpertsMib}"
       ++ lib.optional (!cfg.mtp) "--no-mtp"
       ++ map (a: "--extra-arg=${a}") cfg.extraArgs;
     in
@@ -155,19 +153,12 @@ _: {
       imports = [ ./_gpu-coupling.nix ];
 
       options.services.strata = {
-        enable = lib.mkEnableOption "Strata HIP LLM inference server";
+        enable = lib.mkEnableOption "PolyStrata HIP LLM inference server";
 
         hfRepo = lib.mkOption {
           type = lib.types.str;
-          # default = "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M";
           default = "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF:Q4_K_M";
-          description = "Hugging Face repo and optional :quant/tier selector (e.g. unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M or strata-engine/Qwen4-35B-A3B-Strata:Balanced).";
-        };
-
-        geometry = lib.mkOption {
-          type = lib.types.str;
-          default = "q4_lite";
-          description = "Compile-time Strata kernel geometry (e.g. q4_lite, flash_next, q4_mid, q4_deep, q4_big).";
+          description = "Hugging Face repo and optional :quant selector (e.g. unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL) or local GGUF path.";
         };
 
         rocmGpuTargets = lib.mkOption {
@@ -191,13 +182,13 @@ _: {
         host = lib.mkOption {
           type = lib.types.str;
           default = "127.0.0.1";
-          description = "Bind address for Strata's OpenAI-compatible HTTP server.";
+          description = "Bind address for PolyStrata's OpenAI/Anthropic-compatible HTTP server.";
         };
 
         port = lib.mkOption {
           type = lib.types.port;
           default = 8080;
-          description = "Port for Strata's OpenAI-compatible HTTP server.";
+          description = "Port for PolyStrata's OpenAI/Anthropic-compatible HTTP server.";
         };
 
         maxContext = lib.mkOption {
@@ -206,46 +197,64 @@ _: {
           description = "Maximum context window (--max-context).";
         };
 
-        prefill = lib.mkOption {
-          type = lib.types.int;
-          default = 4096;
-          description = "Prefill chunk size (--prefill).";
-        };
-
         kv = lib.mkOption {
           type = lib.types.str;
-          default = "k8v4";
-          description = "KV cache format (--kv: fp16, int8, fp8, k8v4, q4_0).";
+          default = "q8_0";
+          description = "KV cache format (--kv: fp16, q8_0, q4_0). Ignored when basinkv is enabled.";
         };
 
-        spec = lib.mkOption {
-          type = lib.types.int;
-          default = 4;
-          description = "Speculative / lookup draft length (--spec).";
+        threads = lib.mkOption {
+          type = lib.types.nullOr lib.types.int;
+          default = hostProfile.threads;
+          description = "Optional CPU worker thread count (--threads).";
         };
 
         vramReserveMib = lib.mkOption {
           type = lib.types.int;
           default = hostProfile.vramReserveMib;
-          description = "VRAM kept free for MTP/desktop/compositor (--vram-reserve / --vram-reserve-mib).";
+          description = "VRAM kept free for desktop/compositor/workspace (--vram-reserve-mib).";
         };
 
         mtp = lib.mkOption {
           type = lib.types.bool;
           default = true;
-          description = "Enable the MTP speculative draft sidecar when available.";
+          description = "Enable embedded MTP or standalone mtp-*.gguf speculative drafting (when false, passes --no-draft).";
         };
 
-        mmapExperts = lib.mkOption {
+        basinkv = lib.mkOption {
           type = lib.types.bool;
           default = false;
-          description = "Use --experts-bin and --mmap-experts instead of pinning the expert arena in RAM.";
+          description = "Enable BasinKV sparse KV offload (--basinkv) for long contexts at flat VRAM.";
+        };
+
+        vramPool = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Use --vram-pool to share VRAM dynamically between KV and experts without ROCm unmap leaks.";
+        };
+
+        coldLut = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Enable --cold-lut to pack cold CPU experts into 4-bit T-MAC lookup tables in RAM.";
+        };
+
+        coldQ2Lut = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Enable --cold-q2-lut to compress cold CPU experts in RAM (useful on 8 GiB VRAM / 32-38 GiB RAM hosts).";
+        };
+
+        ramExpertsMib = lib.mkOption {
+          type = lib.types.nullOr lib.types.int;
+          default = null;
+          description = "Optional --ram-experts-mib budget for resident CPU experts (-1 keeps all mapped).";
         };
 
         extraArgs = lib.mkOption {
           type = lib.types.listOf lib.types.str;
-          default = [ "--kv-grow" ];
-          description = "Extra CLI arguments appended to strata engine args.";
+          default = [ ];
+          description = "Extra CLI arguments appended to strata-poly engine args.";
         };
 
         environment = lib.mkOption {
@@ -269,23 +278,26 @@ _: {
           ];
 
           systemd.services.strata = {
-            description = "Strata HIP LLM inference server";
+            description = "PolyStrata HIP LLM inference server";
             wantedBy = [ "multi-user.target" ];
             after = [ "network-online.target" ];
             wants = [ "network-online.target" ];
 
-            environment =
-              cfg.environment
-              // {
-                TMPDIR = "/var/lib/strata/tmp";
-                XDG_STATE_HOME = "/var/lib/strata/state";
-              }
-              // lib.optionalAttrs (cfg.hsaOverrideGfxVersion != null) {
-                HSA_OVERRIDE_GFX_VERSION = cfg.hsaOverrideGfxVersion;
-              }
-              // lib.optionalAttrs (cfg.hipVisibleDevices != null) {
-                HIP_VISIBLE_DEVICES = cfg.hipVisibleDevices;
-              };
+            environment = {
+              STRATA_QWEN4_DRAFT_HEAD_Q4 = "1";
+              STRATA_QWEN4_DRAFT_VOCAB_FILE = "${strataPkg}/share/strata/terminal/data/draft_vocab.bin";
+            }
+            // cfg.environment
+            // {
+              TMPDIR = "/var/lib/strata/tmp";
+              XDG_STATE_HOME = "/var/lib/strata/state";
+            }
+            // lib.optionalAttrs (cfg.hsaOverrideGfxVersion != null) {
+              HSA_OVERRIDE_GFX_VERSION = cfg.hsaOverrideGfxVersion;
+            }
+            // lib.optionalAttrs (cfg.hipVisibleDevices != null) {
+              HIP_VISIBLE_DEVICES = cfg.hipVisibleDevices;
+            };
 
             serviceConfig = {
               User = username;

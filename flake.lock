@@ -1181,16 +1181,16 @@
     "strata": {
       "flake": false,
       "locked": {
-        "lastModified": 1796414022,
-        "narHash": "sha256-kcCiGhT4oHFFfevqJSpw2uJ8FQGEaUsRfMDv3deOgug=",
-        "owner": "Niko1221",
-        "repo": "Strata",
-        "rev": "f73230dbdb1834a02c9aca7eb00b7eb1f5c150a0",
+        "lastModified": 1796754783,
+        "narHash": "sha256-8OCnufDuX9xeP2GQ43FnckhkZ+Etw8PC02romknBWno=",
+        "owner": "simplexai-labs",
+        "repo": "PolyStrata",
+        "rev": "3649b66fa5ac447fc996ffabb2acd4f620c513a4",
         "type": "github"
       },
       "original": {
-        "owner": "Niko1221",
-        "repo": "Strata",
+        "owner": "simplexai-labs",
+        "repo": "PolyStrata",
         "type": "github"
       }
     },

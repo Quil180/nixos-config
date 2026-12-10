@@ -49,8 +49,8 @@
     };
     strata = {
       type = "github";
-      owner = "Niko1221";
-      repo = "Strata";
+      owner = "simplexai-labs";
+      repo = "PolyStrata";
       flake = false;
     };
   };
@@ -436,7 +436,7 @@
                   ];
                 };
 
-                # Ad-hoc ROCm/HIP environment for building and benchmarking Strata
+                # Ad-hoc ROCm/HIP environment for building and benchmarking PolyStrata
                 # against the locally cached Qwen4-35B-A3B GGUF.
                 devShells.strata-hip =
                   let
