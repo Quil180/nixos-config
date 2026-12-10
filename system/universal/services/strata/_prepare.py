@@ -263,6 +263,8 @@ def prepare_poly(
         args.append("--cold-q2-lut")
     if a.ram_experts_mib is not None:
         args += ["--ram-experts-mib", str(a.ram_experts_mib)]
+    if a.conversation_cache_mib is not None:
+        args += ["--conversation-cache-mib", str(a.conversation_cache_mib)]
 
     if dflash2_dir is not None:
         args += ["--draft-model", str(dflash2_dir)]
@@ -312,6 +314,7 @@ def main() -> int:
     ap.add_argument("--cold-lut", action="store_true")
     ap.add_argument("--cold-q2-lut", action="store_true")
     ap.add_argument("--ram-experts-mib", type=int, default=None)
+    ap.add_argument("--conversation-cache-mib", default=None)
     ap.add_argument("--no-mtp", action="store_true")
     ap.add_argument("--dflash2-repo", default=None)
     ap.add_argument("--extra-arg", action="append", default=[])

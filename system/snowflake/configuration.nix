@@ -70,11 +70,14 @@
       services.strata = {
         maxContext = 262144;
         basinkv = true;
+        conversationCacheMib = 4096;
         extraArgs = [
           "--tail-skip"
-          "4"
+          "6"
           "--defer-rank"
-          "4"
+          "2"
+          "--expert-swaps"
+          "16"
           "--basinkv-index"
           "sphere"
           "--basinkv-kv-quant"

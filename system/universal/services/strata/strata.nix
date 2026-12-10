@@ -23,6 +23,9 @@ _: {
             STRATA_ARENA_PIN_GIB = "16";
             STRATA_QWEN4_DRAFT_HEAD_Q4 = "1";
             STRATA_QWEN4_DRAFT_VOCAB_FILE = "${strataPkg}/share/strata/terminal/data/draft_vocab.bin";
+            STRATA_B6_MMVQ_ROWS = "2";
+            STRATA_POLY_PIN_WORKERS = "auto";
+            STRATA_TRACE_EVENTS = "1";
           };
         };
         moraine = {
@@ -123,6 +126,18 @@ _: {
               --add-flags "$out/share/strata/prepare.py"
           '';
 
+      strataProfilePkg =
+        pkgs.runCommand "strata-profile"
+          {
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+          }
+          ''
+            mkdir -p $out/bin $out/share/strata
+            cp ${./_profile.py} $out/share/strata/profile.py
+            makeWrapper ${pkgs.python3}/bin/python3 $out/bin/strata-profile \
+              --add-flags "$out/share/strata/profile.py"
+          '';
+
       prepareArgs = [
         "--hf-repo"
         cfg.hfRepo
@@ -147,6 +162,9 @@ _: {
       ++ lib.optional cfg.coldLut "--cold-lut"
       ++ lib.optional cfg.coldQ2Lut "--cold-q2-lut"
       ++ lib.optional (cfg.ramExpertsMib != null) "--ram-experts-mib=${toString cfg.ramExpertsMib}"
+      ++ lib.optional (
+        cfg.conversationCacheMib != null
+      ) "--conversation-cache-mib=${toString cfg.conversationCacheMib}"
       ++ lib.optional (!cfg.mtp && !cfg.dflash2) "--no-mtp"
       ++ lib.optional cfg.dflash2 "--dflash2-repo=${cfg.dflash2Repo}"
       ++ map (a: "--extra-arg=${a}") cfg.extraArgs;
@@ -266,6 +284,18 @@ _: {
           description = "Optional --ram-experts-mib budget for resident CPU experts (-1 keeps all mapped).";
         };
 
+        conversationCacheMib = lib.mkOption {
+          type = lib.types.nullOr (
+            lib.types.either lib.types.int (
+              lib.types.enum [
+                "auto"
+              ]
+            )
+          );
+          default = null;
+          description = "Optional RAM budget in MiB (or \"auto\") for parked conversations (--conversation-cache-mib).";
+        };
+
         extraArgs = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           default = [ ];
@@ -287,6 +317,8 @@ _: {
           services.strata.enable = lib.mkDefault true;
         }
         (lib.mkIf cfg.enable {
+          environment.systemPackages = [ strataProfilePkg ];
+
           persist.directories = [
             "/var/lib/strata"
             "/var/cache/strata"
