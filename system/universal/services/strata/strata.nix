@@ -21,6 +21,8 @@ _: {
           threads = 8;
           env = {
             STRATA_ARENA_PIN_GIB = "16";
+            STRATA_QWEN4_DRAFT_HEAD_Q4 = "1";
+            STRATA_QWEN4_DRAFT_VOCAB_FILE = "${strataPkg}/share/strata/terminal/data/draft_vocab.bin";
           };
         };
         moraine = {
@@ -283,21 +285,18 @@ _: {
             after = [ "network-online.target" ];
             wants = [ "network-online.target" ];
 
-            environment = {
-              STRATA_QWEN4_DRAFT_HEAD_Q4 = "1";
-              STRATA_QWEN4_DRAFT_VOCAB_FILE = "${strataPkg}/share/strata/terminal/data/draft_vocab.bin";
-            }
-            // cfg.environment
-            // {
-              TMPDIR = "/var/lib/strata/tmp";
-              XDG_STATE_HOME = "/var/lib/strata/state";
-            }
-            // lib.optionalAttrs (cfg.hsaOverrideGfxVersion != null) {
-              HSA_OVERRIDE_GFX_VERSION = cfg.hsaOverrideGfxVersion;
-            }
-            // lib.optionalAttrs (cfg.hipVisibleDevices != null) {
-              HIP_VISIBLE_DEVICES = cfg.hipVisibleDevices;
-            };
+            environment =
+              cfg.environment
+              // {
+                TMPDIR = "/var/lib/strata/tmp";
+                XDG_STATE_HOME = "/var/lib/strata/state";
+              }
+              // lib.optionalAttrs (cfg.hsaOverrideGfxVersion != null) {
+                HSA_OVERRIDE_GFX_VERSION = cfg.hsaOverrideGfxVersion;
+              }
+              // lib.optionalAttrs (cfg.hipVisibleDevices != null) {
+                HIP_VISIBLE_DEVICES = cfg.hipVisibleDevices;
+              };
 
             serviceConfig = {
               User = username;
