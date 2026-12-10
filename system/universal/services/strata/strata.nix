@@ -24,6 +24,8 @@ _: {
             STRATA_QWEN4_DRAFT_HEAD_Q4 = "1";
             STRATA_QWEN4_DRAFT_VOCAB_FILE = "${strataPkg}/share/strata/terminal/data/draft_vocab.bin";
             STRATA_B6_MMVQ_ROWS = "2";
+            STRATA_POLY_GR_FAST = "1";
+            STRATA_TSUM = "1";
             STRATA_POLY_PIN_WORKERS = "auto";
             STRATA_TRACE_EVENTS = "1";
           };
