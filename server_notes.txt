@@ -379,3 +379,53 @@ Journald from ~15 hosts is ~200 MB/day in Loki after compression →
       `du -sh /var/lib/loki` stays well under 6 GB after two weeks.
 
   Grafana: nothing to retain — dashboards live in grafana.db (tiny).
+
+════════════════════════════════════════════════════════════════════════
+🔒 SECURITY HARDENING TODO (Agent Execution Checklist)
+════════════════════════════════════════════════════════════════════════
+Goal: Eliminate lateral movement paths from DMZ VLANs (Waffle/Croissant)
+and VPN routing peers into the trusted LAN (192.168.5.0/24).
+
+1. pfSense (Pretzel) — Strict DMZ Egress Rules
+   Order rules top-to-bottom on DMZ_GAMES (VLAN 20) and DMZ_DL (VLAN 30):
+   - DMZ_GAMES (VLAN 20):
+       [PASS]  TCP  Waffle_IP     → Crust_IP:443       (Wings → panel.yousef.wiki)
+       [BLOCK] ANY  DMZ_GAMES net → RFC1918_Alias      (Block LAN, DMZ_DL, WebUIs, internal DNS)
+       [PASS]  ANY  DMZ_GAMES net → WAN                (Internet + external DNS 1.1.1.1/9.9.9.9)
+   - DMZ_DL (VLAN 30):
+       [PASS]  TCP  Croissant_IP  → Breadbox_IP:2049   (NFSv4 /mnt/media only; no port 111)
+       [BLOCK] ANY  DMZ_DL net    → RFC1918_Alias      (Block LAN, DMZ_GAMES, WebUIs)
+       [PASS]  ANY  DMZ_DL net    → WAN                (ExpressVPN tunnel traffic)
+   - Note: Waffle needs an /etc/hosts entry or local override pointing
+     panel.yousef.wiki → Crust_IP since internal DNS (Crepe/Bagel) is blocked.
+
+2. TrueNAS (Breadbox) — Lock Down /mnt/media NFSv4 Export
+   - Set Mapall User and Mapall Group on /mnt/media to a dedicated low-priv
+     `media` user/group so root on Croissant cannot spoof UIDs over AUTH_SYS.
+   - Restrict NFSv4 authorized hosts strictly to Toast_IP and Croissant_IP.
+   - Keep hourly/daily ZFS snapshots active on /mnt/media as ransomware recovery.
+
+3. NetBird & Pretzel — Disable Masquerading (Preserve Client Source IPs)
+   - In NetBird Dashboard → Network Routes: turn OFF masquerading (SNAT) on
+     both Crust and Bagel so LAN hosts see true NetBird peer IPs instead of
+     Crust/Bagel's LAN IP.
+   - On Pretzel (pfSense): add a static route for the NetBird CIDR
+     (100.64.0.0/10) via Crust_IP (and failover route via Bagel_IP).
+   - Put Crust and Bagel in the exact same NetBird peer group with deterministic
+     route metrics (Crust = 100, Bagel = 200) so failover cannot bypass ACLs.
+   - Restrict non-admin peers (game/media friends) to Waffle/Toast only; never
+     route them to 192.168.5.0/24.
+
+4. Proxmox (Bakery) & LXC / Container Isolation
+   - Verify all 5 LXCs (Muffin, Toast, Crepe, Macaron, Brioche) have
+     `unprivileged: 1` in `/etc/pve/lxc/<id>.conf` (critical for Brioche and
+     Toast with /dev/dri bind-mount).
+   - Enable `userns-remap` on Waffle's Docker daemon so a game server container
+     escape cannot gain host root in VLAN 20.
+   - Bind Proxmox WebUI (8006) and TrueNAS WebUI strictly to 192.168.5.0/24.
+
+5. Tagged Management VLAN (Optional / Maintenance Window)
+   - Migrate trusted LAN off untagged native VLAN 1 onto tagged VLAN 10
+     (192.168.5.0/24), set trunk PVID to an unused blackhole VLAN (999) on
+     Pretzel + managed switch, and tag all LAN guests on Bakery's `vmbr0`.
+
