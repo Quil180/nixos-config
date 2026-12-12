@@ -42,7 +42,7 @@ extra:
         builtins.baseNameOf p != ".git"
         && builtins.baseNameOf p != "result"
         && builtins.baseNameOf p != "wallpapers"
-        && builtins.baseNameOf p != ".pi"
+        && builtins.baseNameOf p != ".omp"
         && builtins.baseNameOf p != ".claude";
     };
   };

@@ -14,20 +14,20 @@ impermanence with nothing to install.
 
 ## Activation
 
-The extension is wired **project-locally** via `.pi/settings.json` in this repo,
-so it loads whenever pi runs from inside the repo (the natural place to do
-update work). Trust the project when pi asks.
+The extension is wired **project-locally** via `.omp/config.yml` in this repo,
+so it loads whenever `omp` (oh-my-pi) runs from inside the repo (the natural
+place to do update work).
 
-To make it available **globally** (any directory), add one line to
-`~/.pi/agent/settings.json` (declaratively: in
-`users/universal/applications/productivity/pi.nix`, add to the `builtins.toJSON`
-object):
+To make it available **globally** (any directory), add it to
+`~/.omp/agent/config.yml` (or declaratively via `programs.omp.settings` in
+`users/universal/applications/productivity/oh-my-pi.nix`):
 
-```json
-"extensions": ["/home/quil/.dotfiles/extensions/pi-dotfiles/index.mjs"]
+```yaml
+extensions:
+  - /home/quil/.dotfiles/extensions/pi-dotfiles/index.mjs
 ```
 
-then `home-manager switch` (or `updh`).
+then `home-manager switch` (or `updh` / `upds`).
 
 ## Usage snippets
 

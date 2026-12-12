@@ -66,8 +66,6 @@ _: {
             ".cache/tealdeer"
             ".dotfiles"
             ".claude" # Claude Code: settings, history, project memory
-            ".pi" # pi agent
-            ".config/pi-hashline-edit-pro" # pi extension config
             ".config/dconf" # settings GTK apps save themselves
             ".local/state/wireplumber" # default audio devices and volumes
             ".local/share/applications" # Steam game shortcuts, URL handlers

@@ -33,6 +33,7 @@
         kicad
         latex
         office
+        oh-my-pi
         # deepseek-harness
         # cpp
         # verilog

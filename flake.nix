@@ -34,6 +34,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     hermes-agent.url = "github:NousResearch/hermes-agent";
+    oh-my-pi.url = "github:can1357/oh-my-pi";
     jovian.url = "github:Jovian-Experiments/Jovian-NixOS";
     creamlinux-installer = {
       type = "github";
