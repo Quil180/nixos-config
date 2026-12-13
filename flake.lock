@@ -1387,11 +1387,11 @@
     "strata": {
       "flake": false,
       "locked": {
-        "lastModified": 1796754783,
-        "narHash": "sha256-8OCnufDuX9xeP2GQ43FnckhkZ+Etw8PC02romknBWno=",
+        "lastModified": 1797074689,
+        "narHash": "sha256-ny5bZsG7xXpf2wl4Ex4X+zIXvkxwj8+ahBICLKoSRMM=",
         "owner": "simplexai-labs",
         "repo": "PolyStrata",
-        "rev": "3649b66fa5ac447fc996ffabb2acd4f620c513a4",
+        "rev": "88dcc0ab182b7d8c4f74eea74d8712d57bbb4d9d",
         "type": "github"
       },
       "original": {

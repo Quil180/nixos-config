@@ -27,6 +27,9 @@ _: {
             STRATA_POLY_GR_FAST = "1";
             STRATA_TSUM = "1";
             STRATA_POLY_PIN_WORKERS = "auto";
+            # CPU expert workers spin this long before sleeping, bridging GPU layer/verify gaps.
+            # Measured 2026-12-12: decode +7-11% vs 0 (Linux default); 600/4000 us were slower.
+            STRATA_POLY_CPU_SPIN_US = "1500";
             STRATA_TRACE_EVENTS = "1";
           };
         };
