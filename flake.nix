@@ -68,6 +68,7 @@
       { config, lib, ... }:
       {
         imports = [
+          (inputs.import-tree ./dev)
           (inputs.import-tree ./system)
           (inputs.import-tree ./users)
         ];
@@ -295,10 +296,12 @@
             # that inside a configurations.nixos module would evaluate the
             # flake outputs while config.flake.nixosConfigurations is still
             # being enumerated (eval-order cycle).
-            offlineHosts = [
-              "snowflake"
-              "moraine"
-            ];
+            # Personal machines the offline ISO preloads: every host tagged
+            # "personal" (configurations.nixos.<host>.tags), so a new personal
+            # machine joins the offline matrix with no edit here.
+            offlineHosts = lib.attrNames (
+              lib.filterAttrs (_: host: builtins.elem "personal" host.tags) config.configurations.nixos
+            );
             storePath = drv: builtins.unsafeDiscardStringContext (builtins.toString drv);
             # Integrated hosts carry their home inside the toplevel; only
             # standalone ones need a separate activation package.
@@ -442,57 +445,6 @@
                     pkgs.deadnix
                   ];
                 };
-
-                # Ad-hoc ROCm/HIP environment for building and benchmarking PolyStrata
-                # against the locally cached Qwen4-35B-A3B GGUF.
-                devShells.strata-hip =
-                  let
-                    strataPython = pkgs.python3.withPackages (
-                      ps: with ps; [
-                        jinja2
-                        numpy
-                        pillow
-                        psutil
-                        pyyaml
-                        regex
-                        requests
-                        tqdm
-                        zstandard
-                      ]
-                    );
-                  in
-                  pkgs.mkShell {
-                    packages = [
-                      pkgs.cmake
-                      pkgs.git
-                      pkgs.ninja
-                      pkgs.pkg-config
-                      pkgs.rocmPackages.clr
-                      pkgs.rocmPackages.hipblas
-                      pkgs.rocmPackages.hipblaslt
-                      pkgs.rocmPackages.rocblas
-                      pkgs.rocmPackages.rocm-smi
-                      strataPython
-                    ];
-
-                    env = {
-                      HSA_OVERRIDE_GFX_VERSION = "10.3.0";
-                      HIP_VISIBLE_DEVICES = "0";
-                      CMAKE_HIP_COMPILER = "${pkgs.rocmPackages.clr.hipClangPath}/clang++";
-                      ROCM_PATH = "${pkgs.rocmPackages.clr}";
-                    };
-
-                    shellHook = ''
-                      qwen4_dir=(/var/cache/llama-cpp/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/*/UD-Q4_K_M)
-                      if [ -d "''${qwen4_dir[0]}" ]; then
-                        export QWEN4_GGUF_SHARD1="''${qwen4_dir[0]}/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
-                        export QWEN4_GGUF_SHARD2="''${qwen4_dir[0]}/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
-                      fi
-                      echo "Strata HIP shell ready (gfx1030 via HSA_OVERRIDE_GFX_VERSION=$HSA_OVERRIDE_GFX_VERSION)."
-                      echo "  QWEN4_GGUF_SHARD1=''${QWEN4_GGUF_SHARD1:-not found}"
-                      echo "  QWEN4_GGUF_SHARD2=''${QWEN4_GGUF_SHARD2:-not found}"
-                    '';
-                  };
 
                 # Lint checks, enforced: `nix flake check` (and CI) fail on any
                 # unformatted file, statix warning or unused binding. Fix with
