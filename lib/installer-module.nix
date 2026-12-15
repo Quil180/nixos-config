@@ -62,10 +62,10 @@ extra:
   # for both accounts so the install can be driven over ssh and scp is one
   # way to deliver the agenix key (~/.ssh/id_ed25519) to the ISO.
   users.users.root.openssh.authorizedKeys.keys = [
-    (builtins.readFile ../system/keys/id_snowflake.pub)
+    (builtins.readFile ../system/keys/id_quil.pub)
   ];
   users.users.nixos.openssh.authorizedKeys.keys = [
-    (builtins.readFile ../system/keys/id_snowflake.pub)
+    (builtins.readFile ../system/keys/id_quil.pub)
   ];
 
   services.getty.helpLine = lib.mkForce ''

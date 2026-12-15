@@ -408,7 +408,10 @@
                 persistMigratePkg = (import ./lib/persist-migrate.nix) { inherit pkgs; };
               in
               {
-                formatter = pkgs.nixfmt;
+                # nixfmt-tree, not nixfmt: `nix fmt` invokes the formatter bare
+                # with the flake root as cwd, and nixfmt 1.x only takes file
+                # arguments (bare stdin invocation is deprecated/empty).
+                formatter = pkgs.nixfmt-tree;
 
                 # disko as a runnable CLI (`nix run .#disko`), for stock-ISO installs.
                 packages.disko = inputs.disko.packages.${system}.disko;

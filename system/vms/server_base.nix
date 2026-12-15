@@ -19,7 +19,7 @@
         isNormalUser = true;
         extraGroups = [ "wheel" ];
         openssh.authorizedKeys.keys = [
-          (builtins.readFile ../keys/id_snowflake.pub)
+          (builtins.readFile ../keys/id_quil.pub)
         ];
       };
 

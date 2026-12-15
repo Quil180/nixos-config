@@ -101,5 +101,6 @@
   configurations.nixos.snowflake.tags = [
     "laptop"
     "asus"
+    "personal"
   ];
 }

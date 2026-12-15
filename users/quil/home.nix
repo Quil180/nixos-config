@@ -14,9 +14,12 @@
       username,
       inputs,
       config,
+      system,
       ...
     }:
     {
+      # Toggle menu: entries commented out below are disabled, but their module
+      # files stay in users/universal (deadnix can't see commented imports).
       imports = with topConfig.flake.homeModules; [
         bash
         persist
@@ -82,7 +85,7 @@
           BROWSER = "firefox";
         };
         packages = with pkgs; [
-          inputs.agenix.packages.${pkgs.stdenv.hostPlatform.system}.default # secrets management
+          inputs.agenix.packages.${system}.default # secrets management
           brightnessctl # brightness control
           foot # terminal emulator
           mpv # terminal video player

@@ -62,5 +62,8 @@
     };
 
   # Host traits; read by shared modules as the `tags` specialArg.
-  configurations.nixos.moraine.tags = [ "desktop" ];
+  configurations.nixos.moraine.tags = [
+    "desktop"
+    "personal"
+  ];
 }

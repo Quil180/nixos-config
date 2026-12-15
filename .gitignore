@@ -13,3 +13,8 @@ Gemini.md
 .copilotkit
 
 __pycache__
+
+# omp: machine-local session state. config.yml registers the repo-tracked
+# pi-dotfiles extension (extensions/pi-dotfiles), so it stays tracked.
+.omp/*
+!.omp/config.yml

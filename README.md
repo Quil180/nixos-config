@@ -48,7 +48,7 @@ The ISO lands at `result/iso/nixos-*-x86_64-linux.iso`. It contains:
   `/etc/dotfiles`,
 - `disko`, `nixos-install`, `nixos-enter`, `nmcli`, `git`, `curl`,
 - the `nixos-install-drive` command, sshd (root + nixos accept
-  `system/keys/id_snowflake.pub`), and a banner telling you exactly what to
+  `system/keys/id_quil.pub`), and a banner telling you exactly what to
   do.
 
 ### 1b. Flash the USB
@@ -132,14 +132,14 @@ NIXOS_INSTALL_FLAKE=/tmp/dotfiles nix run github:Quil180/nixos-config#install --
   `system/installer/nixos-install-drive.sh`.
 - Default device: read from the host's `disko.nix`; `--device` overrides it
   via the flake's per-host `diskoConfigurations`.
-- Offline hosts: `offlineHosts = [ "snowflake" "moraine" ]` in `flake.nix`.
+- Offline hosts: every host tagged `personal` (`offlineHosts` in `flake.nix`).
 
 ---
 
 ## 2. First boot
 
 - Log in via **SSH** with your workstation login key — its public half
-  (`system/keys/id_snowflake.pub`) is authorized for `quil` in the NixOS
+  (`system/keys/id_quil.pub`) is authorized for `quil` in the NixOS
   config (`workstation.nix`), so sshd accepts it on first boot.
 - The user password comes from the agenix secret `quil_password.age`,
   decrypted with the **`id_ed25519`** key the installer placed at
