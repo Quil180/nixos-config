@@ -19,6 +19,8 @@ _: {
           contextSize = 131072;
           # The existing Strata download: Avalon loads the stock two-shard GGUF as it is.
           model = "/var/cache/strata/hf/models--AtomicChat--Qwen4-35B-A3B-Uncensored-GGUF/snapshots/4facfd43a2c7e86ceca5197a7a20f86cee0939b5/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf";
+          # VRAM is full at this context (7.9 of 8.0 GiB, measured 2026-12-15): the image projector runs on the CPU
+          mmprojOffload = false;
           env = {
             # RX 6700S identifies as gfx1032; run it as the supported gfx1030
             HSA_OVERRIDE_GFX_VERSION = "10.3.0";
@@ -34,6 +36,7 @@ _: {
           targets = "gfx1201";
           contextSize = 262144;
           model = null;
+          mmprojOffload = true;
           env = { };
         };
       };
@@ -50,19 +53,29 @@ _: {
       mtpSha256 = "f2dfb3d4d82b4c588977668d2aad666499a03c26b95282608bf66489fd3d78a3";
       mtpHead = "/var/cache/avalon/mtp-Qwen4-35B-A3B-shared-Q8_0.gguf";
 
-      fetchMtp = pkgs.writeShellApplication {
-        name = "avalon-fetch-mtp";
+      # The image projector (0.84 GiB) from the model's own repository, for image and PDF-page input.
+      mmprojUrl = "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-BF16.gguf";
+      mmprojSha256 = "50f12922161be273b5c369663863f9e6f9d64023eaabc367905154fa5a8a7ae1";
+      mmproj = "/var/cache/avalon/mmproj-Qwen4-35B-A3B-BF16.gguf";
+
+      fetchFiles = pkgs.writeShellApplication {
+        name = "avalon-fetch-files";
         runtimeInputs = with pkgs; [
           coreutils
           curl
         ];
         text = ''
-          f=${mtpHead}
-          if [ ! -f "$f" ]; then
-            curl -fL --retry 5 -C - -o "$f.part" ${mtpUrl}
-            echo "${mtpSha256}  $f.part" | sha256sum -c --quiet -
-            mv "$f.part" "$f"
-          fi
+          fetch() {
+            if [ ! -f "$1" ]; then
+              curl -fL --retry 5 -C - -o "$1.part" "$2"
+              echo "$3  $1.part" | sha256sum -c --quiet -
+              mv "$1.part" "$1"
+            fi
+          }
+          fetch ${mtpHead} ${mtpUrl} ${mtpSha256}
+        ''
+        + lib.optionalString cfg.vision ''
+          fetch ${mmproj} ${mmprojUrl} ${mmprojSha256}
         '';
       };
     in
@@ -98,6 +111,11 @@ _: {
           ];
           default = "en";
           description = "Tokens the MTP draft may propose; a smaller list makes each draft step faster.";
+        };
+        vision = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Load the image projector, so that requests may carry images.";
         };
         extraArgs = lib.mkOption {
           type = lib.types.listOf lib.types.str;
@@ -135,7 +153,7 @@ _: {
             GGML_CUDA_MOE_CACHE_MIN_EXPERT_KB = "256";
           };
           serviceConfig = {
-            ExecStartPre = lib.getExe fetchMtp;
+            ExecStartPre = lib.getExe fetchFiles;
             ExecStart = lib.escapeShellArgs (
               [
                 "${package}/bin/llama-server"
@@ -178,6 +196,13 @@ _: {
                 "--spec-draft-vocab"
                 "${package}/share/avalon/draft-vocab/${cfg.draftVocab}.bin"
               ]
+              ++ lib.optionals cfg.vision (
+                [
+                  "--mmproj"
+                  mmproj
+                ]
+                ++ lib.optional (!hostProfile.mmprojOffload) "--no-mmproj-offload"
+              )
               ++ cfg.extraArgs
             );
             User = username;
