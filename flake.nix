@@ -54,6 +54,12 @@
       repo = "PolyStrata";
       flake = false;
     };
+    avalon = {
+      type = "github";
+      owner = "freriadoc";
+      repo = "Avalon";
+      flake = false;
+    };
   };
 
   outputs =

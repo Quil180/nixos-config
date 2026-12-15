@@ -55,7 +55,8 @@
         # hermes
         # ollama
         # llamacpp
-        strata
+        # strata
+        avalon
         openwebui
         # openmuse
       ];
@@ -67,23 +68,24 @@
 
       environment.systemPackages = [ pkgs.btop-rocm ];
 
-      services.strata = {
-        maxContext = 262144;
-        basinkv = true;
-        conversationCacheMib = 4096;
-        extraArgs = [
-          "--tail-skip"
-          "6"
-          "--defer-rank"
-          "2"
-          "--expert-swaps"
-          "16"
-          "--basinkv-index"
-          "sphere"
-          "--basinkv-kv-quant"
-          "wht_int4"
-        ];
-      };
+      # Strata settings, kept for switching back (enable `strata` above instead of `avalon`)
+      # services.strata = {
+      #   maxContext = 262144;
+      #   basinkv = true;
+      #   conversationCacheMib = 4096;
+      #   extraArgs = [
+      #     "--tail-skip"
+      #     "6"
+      #     "--defer-rank"
+      #     "2"
+      #     "--expert-swaps"
+      #     "16"
+      #     "--basinkv-index"
+      #     "sphere"
+      #     "--basinkv-kv-quant"
+      #     "wht_int4"
+      #   ];
+      # };
 
       # Making it so that home is ACTUALLY wiped
       persist.wipeHome = true;

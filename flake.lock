@@ -53,6 +53,22 @@
         "type": "github"
       }
     },
+    "avalon": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797271856,
+        "narHash": "sha256-TqdNEbCNqOMMF0AiblAu2KCgo2i1mD/TYtmVEtJ/1S8=",
+        "owner": "freriadoc",
+        "repo": "Avalon",
+        "rev": "8de3d527f02ca552fc2f134a25fb6f2768bd1c6a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "freriadoc",
+        "repo": "Avalon",
+        "type": "github"
+      }
+    },
     "base16": {
       "inputs": {
         "fromYaml": "fromYaml"
@@ -1323,6 +1339,7 @@
     "root": {
       "inputs": {
         "agenix": "agenix",
+        "avalon": "avalon",
         "creamlinux-installer": "creamlinux-installer",
         "disko": "disko",
         "flake-parts": "flake-parts",
