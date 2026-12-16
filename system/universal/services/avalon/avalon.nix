@@ -58,6 +58,19 @@ _: {
       mmprojSha256 = "50f12922161be273b5c369663863f9e6f9d64023eaabc367905154fa5a8a7ae1";
       mmproj = "/var/cache/avalon/mmproj-Qwen4-35B-A3B-BF16.gguf";
 
+      # Avalon's hybrid 5-bit quant of the official Qwen4-35B-A3B (freriadoc's IQ4K package), the A/B model
+      # against the uncensored Q4_K_M: IQ4_K/IQ5_K/IQ6_K experts (Avalon-only types, ported from ik_llama.cpp)
+      # in Avalon's packed per-layer layout, hc_ffn in Q8_0, the PLE table (part 3) in Q5_1. The MTP head is
+      # the same file as mtpHead and the mmproj is shared; everything lives in the persisted cache directory.
+      avalonDir = "/var/cache/avalon/avalon-iq4k";
+      avalonBaseUrl = "https://huggingface.co/freriadoc/Qwen4-35B-A3B-Avalon-GGUF/resolve/main";
+      avalonShards = [
+        { name = "Qwen4-35B-A3B-Avalon-IQ4K-00001-of-00003.gguf"; sha256 = "c0303b387c21db53abca98002972ff951acb18919fa50de6d0b63192306ce43e"; }
+        { name = "Qwen4-35B-A3B-Avalon-IQ4K-00002-of-00003.gguf"; sha256 = "3a9d43694553d5f8387c5371fbd3201884fb40743da6c96d79d4767cb62b9974"; }
+        { name = "Qwen4-35B-A3B-Avalon-IQ4K-00003-of-00003.gguf"; sha256 = "64f04f06dd21fc75b09204a581c1026139f8cc99361e0a4e12ab426367155c8f"; }
+      ];
+      avalonModel = "${avalonDir}/${(lib.head avalonShards).name}";
+
       fetchFiles = pkgs.writeShellApplication {
         name = "avalon-fetch-files";
         runtimeInputs = with pkgs; [
@@ -74,6 +87,12 @@ _: {
           }
           fetch ${mtpHead} ${mtpUrl} ${mtpSha256}
         ''
+        + lib.optionalString (cfg.modelVariant == "avalon-5bit") ''
+          mkdir -p ${avalonDir}
+        ''
+        + lib.concatMapStringsSep "\n" (
+          s: "fetch ${avalonDir}/${s.name} ${avalonBaseUrl}/${s.name} ${s.sha256}"
+        ) (lib.optionals (cfg.modelVariant == "avalon-5bit") avalonShards)
         + lib.optionalString cfg.vision ''
           fetch ${mmproj} ${mmprojUrl} ${mmprojSha256}
         '';
@@ -89,9 +108,18 @@ _: {
           type = lib.types.port;
           default = 8080;
         };
+        modelVariant = lib.mkOption {
+          type = lib.types.enum [
+            "uncensored-q4"
+            "avalon-5bit"
+          ];
+          default = "uncensored-q4";
+          description = "AtomicChat's uncensored Q4_K_M (the Strata download), or Avalon's hybrid 5-bit quant of the official model; a host can still pin `model` directly.";
+        };
         model = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
-          default = hostProfile.model;
+          default =
+            if cfg.modelVariant == "avalon-5bit" then avalonModel else hostProfile.model;
           description = "First shard of the Qwen4-35B-A3B GGUF (a stock GGUF or Avalon's own).";
         };
         contextSize = lib.mkOption {
@@ -133,6 +161,16 @@ _: {
 
         environment.systemPackages = [ package ];
 
+        # Avalon's AVALON_TUNE=1 sysctls: the experts are registered with the amdgpu driver, and kernel memory
+        # compaction moves their pages, which suspends the GPU's queues until KFD remaps them (stalls of 0.5-2.5 s;
+        # this host measured wait max 493 ms steady and 183 s warmup on the defaults). MemorySwapMax=0 stops
+        # swapping, not compaction.
+        boot.kernel.sysctl = {
+          "vm.compaction_proactiveness" = 0;
+          "vm.watermark_boost_factor" = 0;
+          "vm.watermark_scale_factor" = 30;
+        };
+
         persist.directories = [
           "/var/cache/avalon"
         ]
@@ -151,6 +189,11 @@ _: {
           environment = hostProfile.env // {
             # from Avalon's Qwen4 launcher
             GGML_CUDA_MOE_CACHE_MIN_EXPERT_KB = "256";
+            # 2 MiB pages for the host expert region: the CPU's per-expert-row time drops ~2% (~0.5% of a step,
+            # the fork's ABBA measurement). Off by default because huge pages make compaction stalls worse (each
+            # moved 2 MiB page invalidates a registered range, KFD suspends the GPU to restore it) — safe only
+            # with the vm.* sysctls above.
+            GGML_CUDA_MOE_HUGE = "1";
           };
           serviceConfig = {
             ExecStartPre = lib.getExe fetchFiles;
@@ -177,10 +220,14 @@ _: {
                 "1"
                 "-md"
                 mtpHead
+                # ngram-simple feeds on the prompt's own repeats; the fork measures +1.4% over MTP alone on
+                # short answers and more on code (tg-bench, tail skip on).
                 "--spec-type"
-                "draft-mtp"
+                "ngram-simple,draft-mtp"
+                # 6: the adaptive controller trims the draft per token (measured mean 3.21 of a cap of 4),
+                # so the extra headroom costs nothing when acceptance is low.
                 "--spec-draft-n-max"
-                "4"
+                "6"
                 "-ubd"
                 "1024"
                 "-ctkd"

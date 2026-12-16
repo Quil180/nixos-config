@@ -68,6 +68,11 @@
 
       environment.systemPackages = [ pkgs.btop-rocm ];
 
+      # Avalon A/B: serve freriadoc's hybrid 5-bit quant of the official Qwen4-35B-A3B (Avalon-only
+      # IQ4K types, hc_ffn Q8_0) against the uncensored Q4_K_M; flip to "uncensored-q4" (the default)
+      # to switch back. Shards live in the persisted /var/cache/avalon/avalon-iq4k/.
+      services.avalon.modelVariant = "avalon-5bit";
+
       # Strata settings, kept for switching back (enable `strata` above instead of `avalon`)
       # services.strata = {
       #   maxContext = 262144;
