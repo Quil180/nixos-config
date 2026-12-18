@@ -286,8 +286,9 @@ lib/
   installer-module.nix     shared ISO module body (online/offline differ only in
                            the preloaded closures)
   install-script.nix       packages `nixos-install-drive` (also `nix run .#install`)
-install.sh                 maintenance menu (rebuild system/home, update flake);
-                           fresh installs are `nixos-install-drive`'s job
+install.sh                 maintenance menu (rebuild system/home, update flake,
+                           toggle Avalon model); fresh installs are
+                           `nixos-install-drive`'s job
 users/<user>/              home-manager modules (users/quil/persist.nix = home
                            persistence list)
 secrets/                   agenix .age files + secrets.nix (recipient keys)

@@ -27,19 +27,19 @@
         # chromium
         creamlinux
         firefox
-        spotify-cli
+        # spotify-cli
         neovim
         bitwarden
         ranger
         games
         git
-        kicad
+        # kicad
         latex
         office
         oh-my-pi
         # deepseek-harness
         # cpp
-        # verilog
+        verilog
         antigravity
         stylix
         discord

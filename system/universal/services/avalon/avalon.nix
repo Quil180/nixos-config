@@ -186,6 +186,11 @@ _: {
           wantedBy = [ "multi-user.target" ];
           wants = [ "network-online.target" ];
           after = [ "network-online.target" ];
+          # Ensure systemd stops avalon before unmounting /var/cache/strata when switching configs
+          # (CacheDirectory only orders /var/cache/avalon).
+          unitConfig.RequiresMountsFor = lib.optional (
+            cfg.model != null && lib.hasPrefix "/var/cache/strata/" cfg.model
+          ) "/var/cache/strata";
           environment = hostProfile.env // {
             # from Avalon's Qwen4 launcher
             GGML_CUDA_MOE_CACHE_MIN_EXPERT_KB = "256";

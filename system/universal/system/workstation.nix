@@ -60,7 +60,7 @@
       hardware.enableAllFirmware = true;
       hardware.enableRedistributableFirmware = true;
 
-      time.timeZone = "America/Chicago";
+      time.timeZone = "America/New_York";
 
       # default packages regardless of user/host
       environment.systemPackages =
